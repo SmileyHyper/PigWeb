@@ -86,8 +86,67 @@ function Overview() {
   const schedules = useFirebaseCollection<Schedule>('/feedingSchedules', demoSchedules);
   const next = useMemo(() => schedules.filter(s => s.enabled).sort((a, b) => a.time.localeCompare(b.time))[0], [schedules]);
   const logs = useFirebaseCollection<Log>('/logs', demoLogs).sort((a, b) => b.timestamp - a.timestamp).slice(0, 4);
-  return <div className="page"><PageHeading eyebrow="Live control room" title="Farm overview" subtitle="A clear view of the systems keeping the barn on schedule." action={<Link className="button button-primary" href="/manual"><Power /> Manual controls</Link>} /><div className="grid stats-grid"><div className="stat-card"><Utensils className="stat-icon" /><span className="stat-label">Feed level</span><strong className="stat-value">{system.feedLevel < 0 ? '—' : `${system.feedLevel}%`}</strong><span className="stat-note">{system.feederStatusReason}</span></div><div className="stat-card"><Waves className="stat-icon" /><span className="stat-label">Feeder status</span><strong className="stat-value">{system.feederStatus}</strong><span className="stat-note">{system.feederStatusReason}</span></div><div className="stat-card"><Clock3 className="stat-icon" /><span className="stat-label">Next feeding</span><strong className="stat-value">{next?.time || '—'}</strong><span className="stat-note">{next ? `${next.duration} seconds` : 'No enabled schedule'}</span></div><div className="stat-card"><Wifi className="stat-icon" /><span className="stat-label">System</span><strong className="stat-value">{system.systemStatus}</strong><span className="stat-note">{system.wifiStatus}</span></div></div><div className="grid overview-grid"><section className="panel system-hero"><div className="hero-top"><div><div className="hero-kicker">Device state</div><div className="hero-title">{system.systemStatus === 'ONLINE' ? 'Operating normally' : 'System is offline'}</div></div><StatusBadge status={system.systemStatus} /></div><div className="hero-metrics"><div className="hero-metric"><strong>{system.feederStatus}</strong><span>Feeder</span></div><div className="hero-metric"><strong>{system.rinseStatus}</strong><span>Rinse</span></div><div className="hero-metric"><strong>{system.pumpStatus}</strong><span>Pump</span></div><div className="hero-metric"><strong>{displayTimestamp(system.updatedAt)}</strong><span>Last update</span></div></div></section><section className="panel"><div className="panel-header"><div><h2 className="panel-title">Connections</h2><p className="panel-subtitle">Device communication status</p></div><Radio size={16} /></div><div className="status-list">{[['Wi-Fi', system.wifiStatus], ['Firebase', system.firebaseStatus], ['GSM', system.gsmStatus]].map(([label, value]) => <div className="status-row" key={label}><span className="status-name"><span className={`status-dot ${value === 'CONNECTED' ? 'good' : ''}`} />{label}</span><span className="status-value">{value}</span></div>)}</div></section></div><section className="panel activity-panel"><div className="panel-header"><div><h2 className="panel-title">Recent activity</h2><p className="panel-subtitle">Latest events from the farm</p></div><Link href="/logs" className="text-link">View all <ChevronRight size={13} /></Link></div><div className="activity-list">{logs.map(log => <div className="activity-row" key={log.id}><span className="activity-time">{displayTimestamp(log.timestamp)}</span><span className="activity-dot"><Activity /></span><div><div className="activity-event">{log.message}</div><div className="activity-device">{log.type}</div></div><StatusBadge status={log.status} /></div>)}</div></section></div>;
+  return (
+    <div className="page">
+      <PageHeading eyebrow="Live control room" title="Farm overview" subtitle="A clear view of the systems keeping the barn on schedule." action={<Link className="button button-primary" href="/manual"><Power /> Manual controls</Link>} />
+
+      {/* Recent activity — moved to the top, above the stat cards */}
+      <section className="panel activity-panel" style={{ marginBottom: 16 }}>
+        <div className="panel-header">
+          <div><h2 className="panel-title">Recent activity</h2><p className="panel-subtitle">Latest events from the farm</p></div>
+          <Link href="/logs" className="text-link">View all <ChevronRight size={13} /></Link>
+        </div>
+        <div className="activity-list">
+          {logs.map(log => (
+            <div className="activity-row" key={log.id}>
+              <span className="activity-time">{displayTimestamp(log.timestamp)}</span>
+              <span className="activity-dot"><Activity /></span>
+              <div><div className="activity-event">{log.message}</div><div className="activity-device">{log.type}</div></div>
+              <StatusBadge status={log.status} />
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <div className="grid stats-grid">
+        <div className="stat-card"><Utensils className="stat-icon" /><span className="stat-label">Feed level</span><strong className="stat-value">{system.feedLevel < 0 ? '—' : `${system.feedLevel}%`}</strong><span className="stat-note">{system.feederStatusReason}</span></div>
+        <div className="stat-card"><Waves className="stat-icon" /><span className="stat-label">Feeder status</span><strong className="stat-value">{system.feederStatus}</strong><span className="stat-note">{system.feederStatusReason}</span></div>
+        <div className="stat-card"><Clock3 className="stat-icon" /><span className="stat-label">Next feeding</span><strong className="stat-value">{next?.time || '—'}</strong><span className="stat-note">{next ? `${next.duration} seconds` : 'No enabled schedule'}</span></div>
+        <div className="stat-card"><Wifi className="stat-icon" /><span className="stat-label">System</span><strong className="stat-value">{system.systemStatus}</strong><span className="stat-note">{system.wifiStatus}</span></div>
+      </div>
+
+      <div className="grid overview-grid">
+        <section className="panel system-hero">
+          <div className="hero-top">
+            <div><div className="hero-kicker">Device state</div><div className="hero-title">{system.systemStatus === 'ONLINE' ? 'Operating normally' : 'System is offline'}</div></div>
+            <StatusBadge status={system.systemStatus} />
+          </div>
+          <div className="hero-metrics">
+            <div className="hero-metric"><strong>{system.feederStatus}</strong><span>Feeder</span></div>
+            <div className="hero-metric"><strong>{system.rinseStatus}</strong><span>Rinse</span></div>
+            <div className="hero-metric"><strong>{system.pumpStatus}</strong><span>Pump</span></div>
+            <div className="hero-metric"><strong>{displayTimestamp(system.updatedAt)}</strong><span>Last update</span></div>
+          </div>
+        </section>
+        <section className="panel">
+          <div className="panel-header">
+            <div><h2 className="panel-title">Connections</h2><p className="panel-subtitle">Device communication status</p></div>
+            <Radio size={16} />
+          </div>
+          <div className="status-list">
+            {[['Wi-Fi', system.wifiStatus], ['Firebase', system.firebaseStatus], ['GSM', system.gsmStatus]].map(([label, value]) => (
+              <div className="status-row" key={label}>
+                <span className="status-name"><span className={`status-dot ${value === 'CONNECTED' ? 'good' : ''}`} />{label}</span>
+                <span className="status-value">{value}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
 }
+
 
 type FeedingPeriod = 'morning' | 'afternoon' | 'evening';
 const feedingPeriods: { key: FeedingPeriod; label: string; range: string; start: string; end: string; defaultTime: string }[] = [
