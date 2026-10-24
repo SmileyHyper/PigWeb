@@ -168,7 +168,6 @@ function DaypartHead({ period, count, span }: {
     </header>
   );
 }
-
 function ScheduleSkeleton() {
   return (
     <div className="daypart-grid" role="status" aria-busy="true" aria-label="Loading feeding and rinse schedules">
@@ -815,7 +814,7 @@ function FeedingSchedules({
             .slice()
             .sort((a, b) => a.time.localeCompare(b.time));
           return (
-            <section className="daypart-column" key={period.key} aria-labelledby={`daypart-${period.key}`}>
+            <section className="daypart-column" data-period={period.key} key={period.key} aria-labelledby={`daypart-${period.key}`}>
               <DaypartHead period={period} count={routines.length} span={periodSpan(routines.map((feed) => feed.time))} />
               <div className="routine-stack">
                 {routines.length ? routines.map((feed, index) => {
@@ -1120,7 +1119,7 @@ function RinseSchedules({
         {FEEDING_PERIODS.map((period) => {
           const routines = feeds.filter((feed) => periodForTime(feed.time) === period.key).sort((a, b) => a.time.localeCompare(b.time));
           return (
-            <section className="daypart-column" key={period.key} aria-labelledby={`daypart-${period.key}`}>
+            <section className="daypart-column" data-period={period.key} key={period.key} aria-labelledby={`daypart-${period.key}`}>
               <DaypartHead period={period} count={routines.length} span={periodSpan(routines.map((feed) => feed.time))} />
               <div className="routine-stack">
                 {routines.length ? routines.map((feed, index) => {
