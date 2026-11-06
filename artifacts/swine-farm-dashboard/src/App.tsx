@@ -401,7 +401,7 @@ function Login() {
       <div className="login-visual">
         <Brand />
         <div className="login-quote text-left text-[40px] leading-snug">
-          Development of an IoT-Based Precision Timer-Controlled Rinse System for Swine Production
+          IoT-Based Precision Timer-Controlled Rinse System for Swine Production
         </div>
         <div className="login-note">Swine Farm Control keeps the small, important signals close.</div>
       </div>
