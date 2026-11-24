@@ -120,7 +120,7 @@ function pageName(path: string) {
 }
 
 function Brand() {
-  return <div className="brand"><div className="brand-mark"><Sprout /></div><div><div className="brand-name">Hearth &amp; Hectare</div><span className="brand-sub">Swine farm control</span></div></div>;
+  return <div className="brand"><div className="brand-mark"><Sprout /></div><div><div className="brand-name">Swine Farm Control</div></div></div>;
 }
 
 function Toast({ message, onClose }: { message: string; onClose: () => void }) {
@@ -457,7 +457,7 @@ function Login() {
     {error && <div className="alert" role="alert">{error}</div>}
     <div className="field"><label htmlFor="login-email">Email address</label><input id="login-email" name="email" type="email" autoComplete="username" required /></div>
     <div className="field"><label htmlFor="login-password">Password</label><input id="login-password" name="password" type="password" autoComplete="current-password" minLength={6} required /></div>
-    <button className="button button-primary" style={{ width: '100%', marginTop: 22 }} disabled={busy}><ShieldCheck /> {busy ? 'Checking credentials…' : 'Sign in securely'}</button>
+    <button className="button button-primary" style={{ width: '100%', marginTop: 22 }} disabled={busy}><ShieldCheck /> {busy ? 'Checking credentials…' : 'Sign in '}</button>
     <p className="login-help">{firebaseConfigured ? 'Protected by Firebase Email/Password Authentication.' : 'Demo mode is active until Firebase variables are added.'}</p>
     {!firebaseConfigured && missingFirebaseConfig.length > 0 && <p className="login-secrets">Missing: {missingFirebaseConfig.join(', ')}</p>}
   </form></div></div>;

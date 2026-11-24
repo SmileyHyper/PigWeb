@@ -420,7 +420,7 @@ function Login() {
             <input id="login-password" name="password" type="password" autoComplete="current-password" minLength={6} required />
           </div>
           <button className="button button-primary" style={{ width: '100%', marginTop: 22 }} disabled={busy}>
-            <ShieldCheck /> {busy ? 'Checking credentials…' : 'Sign in securely'}
+            <ShieldCheck /> {busy ? 'Checking credentials…' : 'Sign in '}
           </button>
           <p className="login-help">
             {firebaseConfigured ? 'Protected by Firebase Authentication.' : 'Demo mode is active until Firebase variables are added.'}
