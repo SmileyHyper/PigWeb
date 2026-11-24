@@ -9,8 +9,11 @@ import {
 } from 'firebase/auth';
 import {
   getDatabase,
+  limitToLast,
   onValue,
+  orderByChild,
   push,
+  query,
   ref,
   remove,
   set,
@@ -20,17 +23,31 @@ import {
   type DataSnapshot,
 } from 'firebase/database';
 
-const config = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  databaseURL: import.meta.env.VITE_FIREBASE_DATABASE_URL,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+const requiredConfig: Record<string, string | undefined> = {
+  VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY,
+  VITE_FIREBASE_AUTH_DOMAIN: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  VITE_FIREBASE_DATABASE_URL: import.meta.env.VITE_FIREBASE_DATABASE_URL,
+  VITE_FIREBASE_PROJECT_ID: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  VITE_FIREBASE_STORAGE_BUCKET: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  VITE_FIREBASE_MESSAGING_SENDER_ID: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  VITE_FIREBASE_APP_ID: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
-export const firebaseConfigured = Object.values(config).every(Boolean);
+const config = {
+  apiKey: requiredConfig.VITE_FIREBASE_API_KEY,
+  authDomain: requiredConfig.VITE_FIREBASE_AUTH_DOMAIN,
+  databaseURL: requiredConfig.VITE_FIREBASE_DATABASE_URL,
+  projectId: requiredConfig.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: requiredConfig.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: requiredConfig.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: requiredConfig.VITE_FIREBASE_APP_ID,
+};
+
+export const missingFirebaseConfig = Object.entries(requiredConfig)
+  .filter(([, value]) => !value)
+  .map(([name]) => name);
+export const firebaseConfigKeys = Object.keys(requiredConfig);
+export const firebaseConfigured = missingFirebaseConfig.length === 0;
 
 let app: FirebaseApp | undefined;
 let auth: Auth | undefined;
@@ -74,49 +91,19 @@ export async function addAtPath<T>(path: string, value: T) {
   return child.key;
 }
 
-export async function addWithServerTimestamp<T extends Record<string, unknown>>(
-  path: string,
-  value: T,
-  timestampField: 'createdAt' | 'timestamp',
-) {
-  if (!database) throw new Error('Firebase Realtime Database is not configured.');
-  const child = push(ref(database, path));
-  await set(child, { ...value, [timestampField]: { '.sv': 'timestamp' } });
-  return child.key;
-}
-
 export function subscribeToCollection<T extends Record<string, unknown>>(
   path: string,
   callback: (value: Array<T & { id: string }>) => void,
+  latestLimit?: number,
 ): Unsubscribe {
   if (!database) return () => undefined;
-  return onValue(ref(database, path), (snapshot: DataSnapshot) => {
+  const collectionRef = ref(database, path);
+  const source = latestLimit
+    ? query(collectionRef, orderByChild('timestamp'), limitToLast(latestLimit))
+    : collectionRef;
+  return onValue(source, (snapshot: DataSnapshot) => {
     const value = snapshot.val() as Record<string, T> | null;
     callback(value ? Object.entries(value).map(([id, item]) => ({ ...item, id })) : []);
-  });
-}
-
-export async function initializeDatabase() {
-  if (!database) throw new Error('Firebase Realtime Database is not configured.');
-  await update(ref(database), {
-    'system/systemStatus': 'OFFLINE',
-    'system/feederStatus': 'IDLE',
-    'system/feederStatusReason': 'UNKNOWN',
-    'system/rinseStatus': 'IDLE',
-    'system/pumpStatus': 'OFF',
-    'system/wifiStatus': 'DISCONNECTED',
-    'system/firebaseStatus': 'CONNECTED',
-    'system/gsmStatus': 'DISCONNECTED',
-    'manualControl/feed': false,
-    'manualControl/rinse': false,
-    'settings/lowFeedThreshold': 20,
-    'settings/containerHeightCm': 40,
-    'settings/emptyDistanceCm': 45,
-    'settings/fullDistanceCm': 5,
-    'settings/feederMaxRuntimeSec': 15,
-    'settings/pumpMaxRuntimeSec': 60,
-    'settings/systemEnabled': true,
-    'settings/timezone': 'Asia/Manila',
   });
 }
 

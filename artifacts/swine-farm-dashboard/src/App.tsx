@@ -408,7 +408,7 @@ function Login() {
       <div className="login-form-wrap">
         <form className="login-form" onSubmit={submit}>
           <p className="eyebrow">Swine Farm Control</p>
-          <h1>Welcome back.</h1>
+          <h1>LOG IN</h1>
           <p className="lede">Sign in to your farm control room.</p>
           {error && <div className="alert">{error}</div>}
           <div className="field">

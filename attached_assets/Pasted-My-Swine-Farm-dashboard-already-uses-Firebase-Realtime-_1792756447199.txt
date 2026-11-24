@@ -1,0 +1,49 @@
+My Swine Farm dashboard already uses Firebase Realtime Database. I'm adding an ESP32 
+controller that reads and writes the database. Please make sure the dashboard matches 
+this exact data contract, and fix anything in the code that doesn't. Don't redesign the 
+UI or break the existing demo mode.
+
+DATA CONTRACT (Realtime Database):
+
+/system  (written by the ESP32 every 10 seconds)
+  feedLevel: number 0-100 (percent)
+  feederStatus: "idle" | "running"
+  rinseStatus: "idle" | "running"
+  lastSeen: number (Unix timestamp in milliseconds, set by the server)
+
+/feedingSchedules/{id} and /rinseSchedules/{id}  (written by the dashboard)
+  time: string, 24-hour "HH:MM" (Philippines time, UTC+8)
+  duration: number, in SECONDS (max 60)
+  enabled: boolean
+
+/manualControl  (written by the dashboard, reset by the ESP32)
+  feed: boolean
+  rinse: boolean
+  -> The dashboard's Feed Now / Rinse Now buttons set the value to true. 
+     The ESP32 runs the action for 10 seconds and sets it back to false. 
+     Disable the button while the value is still true so it can't be spammed.
+
+/logs/{pushId}  (appended by the ESP32)
+  type: "feed" | "rinse"
+  message: string
+  timestamp: number (ms)
+
+/notifications/{pushId}  (appended by the ESP32)
+  message: string
+  timestamp: number (ms)
+
+WHAT I WANT THE DASHBOARD TO DO:
+1. Read /system live with onValue() and show feed level, feeder status and rinse status.
+2. Show a red "Device offline" badge if lastSeen is older than 60 seconds, and a 
+   green "Online" badge otherwise.
+3. Show the feed level as a progress bar: red below 15%, yellow 15-40%, green above.
+4. The schedule forms must save time as "HH:MM", duration in seconds (limit 1-60), and 
+   enabled as a boolean, exactly as in the contract above.
+5. Show /logs (latest 50, newest first, formatted in Philippines time) and 
+   /notifications (with an unread/clear option) live.
+6. Everything must be mobile-friendly.
+7. Keep all Firebase config in Replit Secrets (VITE_FIREBASE_* variables). 
+   Tell me which Secrets are missing.
+8. Require login (Firebase Email/Password) before showing the dashboard.
+9. If any existing field names in my code differ from the contract, change the 
+   dashboard code to match the contract, and list what you changed.

@@ -1,0 +1,206 @@
+ESP32 code
+
+Paste this into Arduino IDE, then type your own Wi-Fi and Firebase values on your computer only:
+
+cpp
+#include <Arduino.h>
+#include <WiFi.h>
+#include <time.h>
+#include <ArduinoJson.h>
+#include <Firebase_ESP_Client.h>
+#include <addons/TokenHelper.h>
+
+// ---------- Wi-Fi ----------
+#define WIFI_SSID "YOUR_WIFI_NAME"
+#define WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
+
+// ---------- Firebase ----------
+#define API_KEY "YOUR_WEB_API_KEY"
+#define DATABASE_URL "https://YOUR-PROJECT-default-rtdb.firebaseio.com"
+#define USER_EMAIL "esp32@yourfarm.com"
+#define USER_PASSWORD "YOUR_ESP32_PASSWORD"
+
+// ---------- Hardware ----------
+const int FEEDER_PIN = 26, RINSE_PIN = 27, TRIG = 5, ECHO = 18;
+const float BIN_EMPTY_CM = 60, BIN_FULL_CM = 10;  // calibrate these
+
+// Relay modules are often active-LOW. If your relay turns ON at boot, swap these.
+const int RELAY_ON = HIGH;
+const int RELAY_OFF = LOW;
+
+const int MAX_RUN_SECONDS = 60;     // safety cap
+const int MANUAL_RUN_SECONDS = 10;
+
+FirebaseData fbdo;
+FirebaseAuth auth;
+FirebaseConfig config;
+
+unsigned long feedEnd = 0, rinseEnd = 0, lastPoll = 0, lastStatus = 0, lastLowAlert = 0;
+int lastRunMinute = -1;
+
+bool connectWiFi(unsigned long timeoutMs) {
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  Serial.print("Connecting to Wi-Fi");
+  unsigned long startAttemptTime = millis();
+
+  while (WiFi.status() != WL_CONNECTED &&
+         millis() - startAttemptTime < timeoutMs) {
+    Serial.print(".");
+    delay(500);
+  }
+  Serial.println();
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("Wi-Fi Connected!");
+    Serial.print("IP address: ");
+    Serial.println(WiFi.localIP());
+    Serial.print("Signal strength (RSSI): ");
+    Serial.println(WiFi.RSSI());
+    return true;
+  }
+
+  Serial.println("Wi-Fi connection failed!");
+  Serial.println("Check your Wi-Fi name and password.");
+  return false;
+}
+
+void logEvent(const char* type, const char* msg) {
+  FirebaseJson j;
+  j.set("type", type);
+  j.set("message", msg);
+  j.set("timestamp/.sv", "timestamp");
+  Firebase.RTDB.pushJSON(&fbdo, "/logs", &j);
+}
+
+void startFeed(int sec) {
+  sec = constrain(sec, 1, MAX_RUN_SECONDS);
+  digitalWrite(FEEDER_PIN, RELAY_ON);
+  feedEnd = millis() + sec * 1000UL;
+  logEvent("feed", "Feeding started");
+}
+
+void startRinse(int sec) {
+  sec = constrain(sec, 1, MAX_RUN_SECONDS);
+  digitalWrite(RINSE_PIN, RELAY_ON);
+  rinseEnd = millis() + sec * 1000UL;
+  logEvent("rinse", "Rinse started");
+}
+
+int feedLevelPercent() {
+  digitalWrite(TRIG, LOW); delayMicroseconds(2);
+  digitalWrite(TRIG, HIGH); delayMicroseconds(10); digitalWrite(TRIG, LOW);
+  float cm = pulseIn(ECHO, HIGH, 30000) * 0.0343 / 2;
+  if (cm <= 0) return -1;
+  return constrain((int)((BIN_EMPTY_CM - cm) / (BIN_EMPTY_CM - BIN_FULL_CM) * 100), 0, 100);
+}
+
+void checkSchedules(const char* path, bool isFeed, const char* nowHHMM) {
+  if (!Firebase.RTDB.getJSON(&fbdo, path)) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, fbdo.payload())) return;
+  if (!doc.is<JsonObject>()) return;
+
+  for (JsonPair kv : doc.as<JsonObject>()) {
+    bool enabled = kv.value()["enabled"] | false;
+    const char* time = kv.value()["time"] | "";
+    if (enabled && strcmp(time, nowHHMM) == 0) {
+      int dur = kv.value()["duration"] | 10;   // seconds
+      if (isFeed) startFeed(dur); else startRinse(dur);
+    }
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(1000);
+  Serial.println();
+  Serial.println("Swine Farm ESP32 Controller");
+
+  pinMode(FEEDER_PIN, OUTPUT); pinMode(RINSE_PIN, OUTPUT);
+  digitalWrite(FEEDER_PIN, RELAY_OFF);
+  digitalWrite(RINSE_PIN, RELAY_OFF);
+  pinMode(TRIG, OUTPUT); pinMode(ECHO, INPUT);
+
+  if (!connectWiFi(20000)) {
+    Serial.println("Restarting in 5 seconds...");
+    delay(5000);
+    ESP.restart();
+  }
+
+  configTime(8 * 3600, 0, "pool.ntp.org");  // Philippines = UTC+8
+
+  config.api_key = API_KEY;
+  config.database_url = DATABASE_URL;
+  auth.user.email = USER_EMAIL;
+  auth.user.password = USER_PASSWORD;
+  config.token_status_callback = tokenStatusCallback;
+  Firebase.begin(&config, &auth);
+  Firebase.reconnectWiFi(true);
+}
+
+void loop() {
+  if (feedEnd && millis() > feedEnd) {
+    digitalWrite(FEEDER_PIN, RELAY_OFF); feedEnd = 0;
+    logEvent("feed", "Feeding finished");
+  }
+  if (rinseEnd && millis() > rinseEnd) {
+    digitalWrite(RINSE_PIN, RELAY_OFF); rinseEnd = 0;
+    logEvent("rinse", "Rinse finished");
+  }
+
+  if (WiFi.status() != WL_CONNECTED) {
+    static unsigned long lastRetry = 0;
+    if (millis() - lastRetry > 10000) {
+      lastRetry = millis();
+      Serial.println("Wi-Fi lost, reconnecting...");
+      WiFi.reconnect();
+    }
+    return;
+  }
+
+  if (!Firebase.ready()) return;
+
+  if (millis() - lastPoll > 2000) {
+    lastPoll = millis();
+    if (Firebase.RTDB.getBool(&fbdo, "/manualControl/feed") && fbdo.boolData()) {
+      Firebase.RTDB.setBool(&fbdo, "/manualControl/feed", false);
+      startFeed(MANUAL_RUN_SECONDS);
+    }
+    if (Firebase.RTDB.getBool(&fbdo, "/manualControl/rinse") && fbdo.boolData()) {
+      Firebase.RTDB.setBool(&fbdo, "/manualControl/rinse", false);
+      startRinse(MANUAL_RUN_SECONDS);
+    }
+  }
+
+  struct tm t;
+  if (getLocalTime(&t, 0) && t.tm_min != lastRunMinute) {
+    lastRunMinute = t.tm_min;
+    char hhmm[6];
+    snprintf(hhmm, sizeof(hhmm), "%02d:%02d", t.tm_hour, t.tm_min);
+    checkSchedules("/feedingSchedules", true, hhmm);
+    checkSchedules("/rinseSchedules", false, hhmm);
+  }
+
+  if (millis() - lastStatus > 10000) {
+    lastStatus = millis();
+    int level = feedLevelPercent();
+
+    FirebaseJson s;
+    if (level >= 0) s.set("feedLevel", level);
+    s.set("feederStatus", feedEnd ? "running" : "idle");
+    s.set("rinseStatus", rinseEnd ? "running" : "idle");
+    s.set("lastSeen/.sv", "timestamp");
+    Firebase.RTDB.updateNode(&fbdo, "/system", &s);
+
+    if (level >= 0 && level < 15 &&
+        (lastLowAlert == 0 || millis() - lastLowAlert > 30UL * 60UL * 1000UL)) {
+      lastLowAlert = millis();
+      FirebaseJson n;
+      n.set("message", "Feed level low");
+      n.set("timestamp/.sv", "timestamp");
+      Firebase.RTDB.pushJSON(&fbdo, "/notifications", &n);
+    }
+  }
+}

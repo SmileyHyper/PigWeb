@@ -1,0 +1,49 @@
+.feed-stat .stat-icon { z-index: 1; }
+.feed-level { display: grid; gap: 12px; position: relative; z-index: 1; }
+.feed-level-copy { display: flex; align-items: baseline; gap: 8px; }
+.feed-level-copy strong { font: 700 26px var(--app-font-mono); letter-spacing: -.07em; }
+.feed-level-copy span { color: hsl(var(--muted-foreground)); font-size: 11px; font-weight: 600; }
+.feed-progress { height: 8px; overflow: hidden; border-radius: 99px; background: hsl(var(--muted)); }
+.feed-progress span { display: block; height: 100%; border-radius: inherit; transition: width .25s ease; }
+.feed-progress.low span { background: #c84b42; }
+.feed-progress.medium span { background: #d3a128; }
+.feed-progress.high span { background: #4f906d; }
+.status-text { text-transform: capitalize; }
+.next-schedule { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 15px; }
+.next-schedule strong { color: hsl(var(--primary)); font: 700 22px var(--app-font-mono); }
+.next-schedule span { color: hsl(var(--muted-foreground)); font-size: 11px; }
+.monitoring-hero { margin-bottom: 16px; }
+.manual-warning { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 16px; background: #f8f0d9; border-color: #e8d49b; }
+.manual-warning > svg { flex: none; color: #9a721c; }
+.manual-warning strong { font-size: 12px; }
+.manual-warning p { margin: 4px 0 0; color: #806a39; font-size: 11px; line-height: 1.5; }
+.manual-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.manual-state.running { color: hsl(var(--primary)); }
+.manual-btn:disabled { cursor: not-allowed; opacity: .62; transform: none; }
+.schedule-enabled { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; }
+.schedule-enabled input { accent-color: hsl(var(--primary)); }
+.table-scroll { overflow-x: auto; }
+.data-table { min-width: 560px; }
+.activity-row { grid-template-columns: 132px 28px 1fr; }
+.compact-empty { padding: 24px 12px; }
+.notification-row { align-items: center; }
+.notification-actions { flex: none; }
+.notification-actions .button { min-height: 30px; font-size: 10px; }
+.notification-actions .button svg { width: 13px; height: 13px; }
+.secret-list { display: grid; gap: 9px; list-style: none; margin: 22px 0 0; padding: 0; }
+.secret-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid hsl(var(--border)); border-radius: 8px; font-size: 11px; }
+.secret-list code { overflow-wrap: anywhere; color: hsl(var(--primary)); font-family: var(--app-font-mono); font-size: 10px; }
+.secret-list li span { flex: none; color: hsl(var(--muted-foreground)); font-size: 10px; }
+.secret-note, .login-secrets { color: hsl(var(--muted-foreground)); font-size: 11px; line-height: 1.6; }
+.secret-note { margin: 18px 0 0; }
+.login-secrets { overflow-wrap: anywhere; margin: 12px 0 0; font-size: 10px; }
+
+@media (max-width: 760px) {
+  .activity-row { grid-template-columns: 68px 28px 1fr; }
+  .manual-grid { grid-template-columns: 1fr; }
+  .notification-row { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; }
+  .notification-actions { grid-column: 2; justify-content: flex-start; flex-wrap: wrap; }
+  .notification-date { line-height: 1.5; }
+  .next-schedule { flex-wrap: wrap; }
+  .schedule-enabled { grid-column: auto; }
+}
