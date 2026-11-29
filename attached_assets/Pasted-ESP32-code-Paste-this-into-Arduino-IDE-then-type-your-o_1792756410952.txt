@@ -37,6 +37,7 @@ FirebaseConfig config;
 
 unsigned long feedEnd = 0, rinseEnd = 0, lastPoll = 0, lastStatus = 0, lastLowAlert = 0;
 int lastRunMinute = -1;
+bool feedManual = false, rinseManual = false, wifiReconnectPending = false, systemOnlineAnnounced = false;
 
 bool connectWiFi(unsigned long timeoutMs) {
   WiFi.mode(WIFI_STA);
@@ -66,26 +67,33 @@ bool connectWiFi(unsigned long timeoutMs) {
   return false;
 }
 
-void logEvent(const char* type, const char* msg) {
+void notifyEvent(const char* category, const char* title, const char* msg, const char* priority) {
   FirebaseJson j;
-  j.set("type", type);
+  j.set("category", category);
+  j.set("title", title);
+  j.set("priority", priority);
   j.set("message", msg);
+  j.set("read", false);
   j.set("timestamp/.sv", "timestamp");
-  Firebase.RTDB.pushJSON(&fbdo, "/logs", &j);
+  Firebase.RTDB.pushJSON(&fbdo, "/notifications", &j);
 }
 
-void startFeed(int sec) {
+void startFeed(int sec, bool manual = false) {
   sec = constrain(sec, 1, MAX_RUN_SECONDS);
   digitalWrite(FEEDER_PIN, RELAY_ON);
   feedEnd = millis() + sec * 1000UL;
-  logEvent("feed", "Feeding started");
+  feedManual = manual;
+  notifyEvent("Feeding", manual ? "Manual Feeding Activated" : "Feeding Started",
+              manual ? "Manual feeding has started." : "The automatic feeding process has started.", "INFO");
 }
 
-void startRinse(int sec) {
+void startRinse(int sec, bool manual = false) {
   sec = constrain(sec, 1, MAX_RUN_SECONDS);
   digitalWrite(RINSE_PIN, RELAY_ON);
   rinseEnd = millis() + sec * 1000UL;
-  logEvent("rinse", "Rinse started");
+  rinseManual = manual;
+  notifyEvent("Rinse System", manual ? "Manual Rinse Activated" : "Rinse Started",
+              manual ? "Manual rinse operation has started." : "The scheduled rinse process has started.", "INFO");
 }
 
 int feedLevelPercent() {
@@ -143,14 +151,19 @@ void setup() {
 void loop() {
   if (feedEnd && millis() > feedEnd) {
     digitalWrite(FEEDER_PIN, RELAY_OFF); feedEnd = 0;
-    logEvent("feed", "Feeding finished");
+    notifyEvent("Feeding", feedManual ? "Manual Feeding Stopped" : "Feeding Completed",
+                feedManual ? "Manual feeding operation has stopped." : "The scheduled feeding process has completed successfully.", "SUCCESS");
+    feedManual = false;
   }
   if (rinseEnd && millis() > rinseEnd) {
     digitalWrite(RINSE_PIN, RELAY_OFF); rinseEnd = 0;
-    logEvent("rinse", "Rinse finished");
+    notifyEvent("Rinse System", rinseManual ? "Manual Rinse Stopped" : "Rinse Completed",
+                rinseManual ? "Manual rinse operation has stopped." : "The rinse process has been completed successfully.", rinseManual ? "INFO" : "SUCCESS");
+    rinseManual = false;
   }
 
   if (WiFi.status() != WL_CONNECTED) {
+    wifiReconnectPending = true;
     static unsigned long lastRetry = 0;
     if (millis() - lastRetry > 10000) {
       lastRetry = millis();
@@ -162,15 +175,25 @@ void loop() {
 
   if (!Firebase.ready()) return;
 
+  if (!systemOnlineAnnounced) {
+    notifyEvent("Connectivity", "System Online", "The controller is online and connected to Firebase.", "SUCCESS");
+    systemOnlineAnnounced = true;
+  }
+
+  if (wifiReconnectPending) {
+    notifyEvent("Connectivity", "Wi-Fi Reconnected", "The controller has successfully reconnected to Wi-Fi.", "SUCCESS");
+    wifiReconnectPending = false;
+  }
+
   if (millis() - lastPoll > 2000) {
     lastPoll = millis();
     if (Firebase.RTDB.getBool(&fbdo, "/manualControl/feed") && fbdo.boolData()) {
       Firebase.RTDB.setBool(&fbdo, "/manualControl/feed", false);
-      startFeed(MANUAL_RUN_SECONDS);
+      startFeed(MANUAL_RUN_SECONDS, true);
     }
     if (Firebase.RTDB.getBool(&fbdo, "/manualControl/rinse") && fbdo.boolData()) {
       Firebase.RTDB.setBool(&fbdo, "/manualControl/rinse", false);
-      startRinse(MANUAL_RUN_SECONDS);
+      startRinse(MANUAL_RUN_SECONDS, true);
     }
   }
 
@@ -197,10 +220,11 @@ void loop() {
     if (level >= 0 && level < 15 &&
         (lastLowAlert == 0 || millis() - lastLowAlert > 30UL * 60UL * 1000UL)) {
       lastLowAlert = millis();
-      FirebaseJson n;
-      n.set("message", "Feed level low");
-      n.set("timestamp/.sv", "timestamp");
-      Firebase.RTDB.pushJSON(&fbdo, "/notifications", &n);
+      if (level < 5) {
+        notifyEvent("Feeding", "Feed Level Critical", "The feed container is nearly empty. Immediate refill is recommended.", "CRITICAL");
+      } else {
+        notifyEvent("Feeding", "Low Feed Level", "Feed level is running low. Please refill the container.", "WARNING");
+      }
     }
   }
 }

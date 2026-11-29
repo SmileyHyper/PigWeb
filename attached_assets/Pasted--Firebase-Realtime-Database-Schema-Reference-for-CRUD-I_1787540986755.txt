@@ -118,14 +118,16 @@ here (rinse cycles run longer than feeding).
 
 ---
 
-## `/logs/{logId}` — append-only, read + create (rarely written from the UI)
+## `/logs/{logId}` — append-only dashboard CRUD history
 
 ```json
 {
   "logs": {
     "seedLog1": {
-      "type": "SYSTEM",
-      "message": "Database initialized",
+      "type": "CRUD",
+      "category": "SCHEDULE",
+      "action": "UPDATE",
+      "message": "Feeding schedule updated for 07:00.",
       "status": "SUCCESS",
       "timestamp": 0
     }
@@ -135,9 +137,11 @@ here (rinse cycles run longer than feeding).
 
 | Field | Type | Values |
 |---|---|---|
-| `type` | string | `FEEDING` \| `RINSE` \| `LOW_FEED` \| `ERROR` \| `SYSTEM` |
-| `message` | string | human-readable description |
-| `status` | string | `SUCCESS` \| `WARNING` \| `ERROR` \| `IN_PROGRESS` |
+| `type` | string | `CRUD` |
+| `category` | string | `SCHEDULE` \| `SETTINGS` |
+| `action` | string | `CREATE` \| `UPDATE` \| `DELETE` |
+| `message` | string | human-readable change description |
+| `status` | string | `SUCCESS` |
 | `timestamp` | number | Unix ms, `ServerValue.TIMESTAMP` on write |
 
 Use `query(ref(db, "/logs"), orderByChild("timestamp"), limitToLast(200))`
@@ -145,27 +149,35 @@ for pagination-friendly reads rather than pulling the whole node.
 
 ---
 
-## `/notifications/{notificationId}` — append-only, read + create
+## `/notifications/{notificationId}` — in-app alerts, read + create + update + delete
 
 ```json
 {
-  "notifications": {}
+  "notifications": {
+    "alert1": {
+      "title": "Low Feed Level",
+      "category": "Feeding",
+      "priority": "WARNING",
+      "message": "Feed level is running low. Please refill the container.",
+      "timestamp": 0,
+      "read": false
+    }
+  }
 }
 ```
 
-Starts empty; populated as SMS notifications are sent. Expected shape once populated:
+Stores in-app farm alerts from the controller and dashboard. These are not SMS delivery records.
 
-| Field | Type |
-|---|---|
-| `type` | string (`LOW_FEED`, `FEEDING`, `RINSE`, `SYSTEM`) |
-| `message` | string |
-| `phone` | string |
-| `status` | string (`SENT` \| `FAILED`) |
-| `timestamp` | number |
+| Field | Type | Details |
+|---|---|---|
+| `title` | string | Human-readable event name |
+| `category` | string | Feeding, Rinse System, Hardware, Connectivity, Schedule, or Manual Control |
+| `priority` | string | `SUCCESS`, `INFO`, `WARNING`, or `CRITICAL` |
+| `message` | string | Human-readable description |
+| `timestamp` | number | Unix milliseconds, server timestamp on write |
+| `read` | boolean | `false` when new; updated by the dashboard |
 
-**There is no `read`/`unread` field in the current structure.** If you want
-read/unread tracking, that's a new field (`read: boolean`) you'd need to
-add — don't assume it exists; ask before building UI around it.
+The authenticated dashboard needs read, create, update, and delete access to this node for inbox read state and clearing.
 
 ---
 
