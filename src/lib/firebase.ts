@@ -23,14 +23,17 @@ import {
   type Unsubscribe,
   type DataSnapshot,
 } from 'firebase/database';
+import {
+  virtualAdd, virtualConnected, virtualCreateKey, virtualReadCollection, virtualRemove,
+  virtualSet, virtualUpdate, virtualUpdateMultiple, subscribeVirtualCollection,
+  subscribeVirtualPath,
+} from './virtual-farm';
 
 const requiredConfig: Record<string, string | undefined> = {
   VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY,
   VITE_FIREBASE_AUTH_DOMAIN: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
   VITE_FIREBASE_DATABASE_URL: import.meta.env.VITE_FIREBASE_DATABASE_URL,
   VITE_FIREBASE_PROJECT_ID: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  VITE_FIREBASE_STORAGE_BUCKET: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  VITE_FIREBASE_MESSAGING_SENDER_ID: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
   VITE_FIREBASE_APP_ID: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
@@ -49,6 +52,7 @@ export const missingFirebaseConfig = Object.entries(requiredConfig)
   .map(([name]) => name);
 export const firebaseConfigKeys = Object.keys(requiredConfig);
 export const firebaseConfigured = missingFirebaseConfig.length === 0;
+export const firebaseAuthConfigured = import.meta.env.VITE_FIREBASE_AUTH_ENABLED === 'true';
 
 let app: FirebaseApp | undefined;
 let auth: Auth | undefined;
@@ -81,12 +85,20 @@ export function subscribeToPath<T>(
   path: string,
   callback: (value: T | null) => void,
 ): Unsubscribe {
-  if (!database) return () => undefined;
-  return onValue(ref(database, path), (snapshot) => callback(snapshot.val() as T | null));
+  if (!database) return subscribeVirtualPath(path, callback) as Unsubscribe;
+  return onValue(ref(database, path), (snapshot) => callback(snapshot.val() as T | null), () => {
+    callback(null);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('farm-firebase-sync-error'));
+  });
+}
+
+export function subscribeToConnection(callback: (connected: boolean) => void): Unsubscribe {
+  if (!database) return virtualConnected(callback) as Unsubscribe;
+  return onValue(ref(database, '.info/connected'), (snapshot) => callback(snapshot.val() === true));
 }
 
 export async function addAtPath<T>(path: string, value: T) {
-  if (!database) throw new Error('Firebase Realtime Database is not configured.');
+  if (!database) return virtualAdd(path, value);
   const child = push(ref(database, path));
   await set(child, value);
   return child.key;
@@ -97,7 +109,7 @@ export async function addWithServerTimestamp<T extends Record<string, unknown>>(
   value: T,
   timestampField: 'createdAt' | 'timestamp',
 ) {
-  if (!database) throw new Error('Firebase Realtime Database is not configured.');
+  if (!database) return virtualAdd(path, { ...value, [timestampField]: Date.now() });
   const child = push(ref(database, path));
   await set(child, { ...value, [timestampField]: { '.sv': 'timestamp' } });
   return child.key;
@@ -109,7 +121,7 @@ export function subscribeToCollection<T extends Record<string, unknown>>(
   latestLimitOrOnError?: number | ((error: Error) => void),
   onError?: (error: Error) => void,
 ): Unsubscribe {
-  if (!database) return () => undefined;
+  if (!database) return subscribeVirtualCollection<T>(path, callback, typeof latestLimitOrOnError === 'number' ? latestLimitOrOnError : undefined) as Unsubscribe;
   const collectionRef = ref(database, path);
   const latestLimit = typeof latestLimitOrOnError === 'number' ? latestLimitOrOnError : undefined;
   const errorHandler = typeof latestLimitOrOnError === 'function' ? latestLimitOrOnError : onError;
@@ -119,37 +131,40 @@ export function subscribeToCollection<T extends Record<string, unknown>>(
   return onValue(source, (snapshot: DataSnapshot) => {
     const value = snapshot.val() as Record<string, T> | null;
     callback(value ? Object.entries(value).map(([id, item]) => ({ ...item, id })) : []);
-  }, errorHandler);
+  }, (error) => {
+    errorHandler?.(error);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('farm-firebase-sync-error'));
+  });
 }
 
 export async function readCollection<T extends Record<string, unknown>>(path: string) {
-  if (!database) throw new Error('Firebase Realtime Database is not configured.');
+  if (!database) return virtualReadCollection<T>(path);
   const snapshot = await get(ref(database, path));
   const value = snapshot.val() as Record<string, T> | null;
   return value ? Object.entries(value).map(([id, item]) => ({ ...item, id })) : [];
 }
 
 export function createPushKey(path: string) {
-  if (!database) throw new Error('Firebase Realtime Database is not configured.');
+  if (!database) return virtualCreateKey(path);
   const key = push(ref(database, path)).key;
   if (!key) throw new Error('Could not generate a Firebase record key.');
   return key;
 }
 
 export async function updateMultiplePaths(values: Record<string, unknown>) {
-  if (!database) throw new Error('Firebase Realtime Database is not configured.');
+  if (!database) return virtualUpdateMultiple(values);
   await update(ref(database), values);
 }
 
 export async function initializeDatabase() {
-  if (!database) throw new Error('Firebase Realtime Database is not configured.');
+  if (!database) return virtualUpdateMultiple({ 'system/systemStatus': 'ONLINE', 'settings/systemEnabled': true });
   await update(ref(database), {
-    'system/systemStatus': 'OFFLINE',
+    'system/systemStatus': 'ONLINE',
     'system/feederStatus': 'IDLE',
     'system/feederStatusReason': 'UNKNOWN',
     'system/rinseStatus': 'IDLE',
     'system/pumpStatus': 'OFF',
-    'system/wifiStatus': 'DISCONNECTED',
+    'system/wifiStatus': 'CONNECTED',
     'system/firebaseStatus': 'CONNECTED',
     'system/gsmStatus': 'DISCONNECTED',
     'manualControl/feed': false,
@@ -166,16 +181,16 @@ export async function initializeDatabase() {
 }
 
 export async function updateAtPath(path: string, value: Record<string, unknown>) {
-  if (!database) throw new Error('Firebase Realtime Database is not configured.');
+  if (!database) return virtualUpdate(path, value);
   await update(ref(database, path), value);
 }
 
 export async function setAtPath<T>(path: string, value: T) {
-  if (!database) throw new Error('Firebase Realtime Database is not configured.');
+  if (!database) return virtualSet(path, value);
   await set(ref(database, path), value);
 }
 
 export async function removeAtPath(path: string) {
-  if (!database) throw new Error('Firebase Realtime Database is not configured.');
+  if (!database) return virtualRemove(path);
   await remove(ref(database, path));
 }

@@ -96,6 +96,7 @@ a { color: inherit; text-decoration: none; }
 .nav-count { margin-left:auto; background:hsl(var(--accent)); color:hsl(var(--sidebar)); border-radius:99px; min-width:20px; padding:2px 6px; text-align:center; font:10px var(--app-font-mono); }
 .connection-card { margin:auto 6px 16px; border:1px solid rgba(242,238,218,.12); background:rgba(255,255,255,.055); border-radius:10px; padding:13px; }
 .connection-dot { width:7px; height:7px; border-radius:50%; background:#dbb247; box-shadow:0 0 0 4px rgba(219,178,71,.12); }
+.connection-dot.live { background:#78c99a; box-shadow:0 0 0 4px rgba(120,201,154,.12); }
 .connection-title { display:flex; align-items:center; gap:8px; font-size:11px; font-weight:700; }
 .connection-copy { margin:8px 0 0; color:rgba(244,240,222,.56); font-size:11px; line-height:1.45; }
 .user-mini { margin-top:auto; border-top:1px solid rgba(242,238,218,.12); padding:16px 8px 0; display:flex; align-items:center; gap:9px; }

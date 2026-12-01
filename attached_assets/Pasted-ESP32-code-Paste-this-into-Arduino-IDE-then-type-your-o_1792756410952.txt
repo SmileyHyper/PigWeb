@@ -10,6 +10,14 @@ cpp
 #include <Firebase_ESP_Client.h>
 #include <addons/TokenHelper.h>
 
+// SIM800L UART defaults. Change these to match the actual ESP32 wiring:
+// SIM800L TXD -> ESP32 RX, SIM800L RXD -> ESP32 TX, and common GND.
+// Use a suitable external supply for the SIM800L board; do not assume the
+// ESP32 3.3V pin can power it. Check the voltage and UART levels for your board.
+#define SIM800L_RX_PIN 16
+#define SIM800L_TX_PIN 17
+#define SIM800L_BAUD 9600
+
 // ---------- Wi-Fi ----------
 #define WIFI_SSID "YOUR_WIFI_NAME"
 #define WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
@@ -34,10 +42,94 @@ const int MANUAL_RUN_SECONDS = 10;
 FirebaseData fbdo;
 FirebaseAuth auth;
 FirebaseConfig config;
+HardwareSerial sim800(2);
 
 unsigned long feedEnd = 0, rinseEnd = 0, lastPoll = 0, lastStatus = 0, lastLowAlert = 0, lastSensorAlert = 0;
+unsigned long lastGsmCheck = 0, lastSmsSettingsRead = 0, nextSmsAttempt = 0;
 int lastRunMinute = -1;
 bool feedManual = false, rinseManual = false, wifiReconnectPending = false, systemOnlineAnnounced = false;
+bool gsmConnected = false;
+float latestFeedDistanceCm = -1;
+String farmerPhone;
+
+const uint8_t SMS_QUEUE_CAPACITY = 8;
+struct PendingSms { char text[161]; uint8_t attempts; };
+PendingSms smsQueue[SMS_QUEUE_CAPACITY];
+uint8_t smsQueueHead = 0, smsQueueCount = 0;
+
+String readModemResponse(unsigned long timeoutMs, bool waitForPrompt = false) {
+  String response;
+  unsigned long started = millis();
+  while (millis() - started < timeoutMs) {
+    while (sim800.available()) {
+      char ch = (char)sim800.read();
+      response += ch;
+      if (waitForPrompt && ch == '>') return response;
+      if (!waitForPrompt && (response.indexOf("\r\nOK") >= 0 || response.indexOf("\nOK") >= 0 || response.indexOf("ERROR") >= 0)) return response;
+    }
+    delay(5);
+  }
+  return response;
+}
+
+String modemCommand(const char* command, unsigned long timeoutMs = 2000) {
+  while (sim800.available()) sim800.read();
+  sim800.println(command);
+  return readModemResponse(timeoutMs);
+}
+
+bool checkGsmRegistration() {
+  if (modemCommand("AT").indexOf("OK") < 0) return false;
+  if (modemCommand("AT+CPIN?").indexOf("READY") < 0) return false;
+  String registration = modemCommand("AT+CREG?");
+  return registration.indexOf("+CREG: 0,1") >= 0 || registration.indexOf("+CREG: 0,5") >= 0
+      || registration.indexOf("+CREG: 1,1") >= 0 || registration.indexOf("+CREG: 1,5") >= 0;
+}
+
+void enqueueSms(const char* title, const char* message) {
+  if (smsQueueCount >= SMS_QUEUE_CAPACITY) {
+    Serial.println("SMS queue full; newest alert was not queued.");
+    return;
+  }
+  uint8_t index = (smsQueueHead + smsQueueCount) % SMS_QUEUE_CAPACITY;
+  snprintf(smsQueue[index].text, sizeof(smsQueue[index].text), "%s: %s", title, message);
+  smsQueue[index].attempts = 0;
+  smsQueueCount++;
+}
+
+bool sendSms(const char* phone, const char* message) {
+  if (phone[0] != '+' || strlen(phone) < 9 || strlen(phone) > 16) return false;
+  for (size_t i = 1; i < strlen(phone); i++) if (!isDigit(phone[i])) return false;
+  if (modemCommand("AT+CMGF=1").indexOf("OK") < 0) return false;
+  while (sim800.available()) sim800.read();
+  sim800.print("AT+CMGS=\"");
+  sim800.print(phone);
+  sim800.println("\"");
+  if (readModemResponse(5000, true).indexOf('>') < 0) return false;
+  sim800.print(message);
+  sim800.write(26);  // Ctrl+Z submits the SMS in SIM800 text mode.
+  String response = readModemResponse(30000);
+  return response.indexOf("+CMGS:") >= 0 && response.indexOf("OK") >= 0;
+}
+
+void serviceSmsQueue() {
+  if (!smsQueueCount || !gsmConnected || farmerPhone.length() == 0 || millis() < nextSmsAttempt) return;
+  PendingSms& pending = smsQueue[smsQueueHead];
+  if (sendSms(farmerPhone.c_str(), pending.text)) {
+    Serial.println("SMS alert sent.");
+    smsQueueHead = (smsQueueHead + 1) % SMS_QUEUE_CAPACITY;
+    smsQueueCount--;
+    nextSmsAttempt = millis() + 1000;
+    return;
+  }
+  pending.attempts++;
+  if (pending.attempts >= 3) {
+    Serial.println("SMS failed after three attempts; dropping this queued alert.");
+    smsQueueHead = (smsQueueHead + 1) % SMS_QUEUE_CAPACITY;
+    smsQueueCount--;
+  }
+  nextSmsAttempt = millis() + 10000;
+}
 
 bool connectWiFi(unsigned long timeoutMs) {
   WiFi.mode(WIFI_STA);
@@ -76,6 +168,7 @@ void notifyEvent(const char* category, const char* title, const char* msg, const
   j.set("read", false);
   j.set("timestamp/.sv", "timestamp");
   Firebase.RTDB.pushJSON(&fbdo, "/notifications", &j);
+  enqueueSms(title, msg);
 }
 
 void startFeed(int sec, bool manual = false) {
@@ -100,6 +193,7 @@ int feedLevelPercent() {
   digitalWrite(TRIG, LOW); delayMicroseconds(2);
   digitalWrite(TRIG, HIGH); delayMicroseconds(10); digitalWrite(TRIG, LOW);
   float cm = pulseIn(ECHO, HIGH, 30000) * 0.0343 / 2;
+  latestFeedDistanceCm = cm <= 0 ? -1 : cm;
   if (cm <= 0) return -1;
   return constrain((int)((BIN_EMPTY_CM - cm) / (BIN_EMPTY_CM - BIN_FULL_CM) * 100), 0, 100);
 }
@@ -146,6 +240,11 @@ void setup() {
   Serial.println();
   Serial.println("Swine Farm ESP32 Controller");
 
+  sim800.begin(SIM800L_BAUD, SERIAL_8N1, SIM800L_RX_PIN, SIM800L_TX_PIN);
+  delay(300);
+  gsmConnected = checkGsmRegistration();
+  Serial.println(gsmConnected ? "SIM800L registered on GSM network." : "SIM800L not registered; SMS alerts will queue.");
+
   pinMode(FEEDER_PIN, OUTPUT); pinMode(RINSE_PIN, OUTPUT);
   digitalWrite(FEEDER_PIN, RELAY_OFF);
   digitalWrite(RINSE_PIN, RELAY_OFF);
@@ -171,16 +270,24 @@ void setup() {
 void loop() {
   if (feedEnd && millis() > feedEnd) {
     digitalWrite(FEEDER_PIN, RELAY_OFF); feedEnd = 0;
+    if (Firebase.ready()) { FirebaseJson lastRun; lastRun.set("lastFeeding/.sv", "timestamp"); Firebase.RTDB.updateNode(&fbdo, "/system", &lastRun); }
     notifyEvent("Feeding", feedManual ? "Manual Feeding Stopped" : "Feeding Completed",
                 feedManual ? "Manual feeding operation has stopped." : "The scheduled feeding process has completed successfully.", "SUCCESS");
     feedManual = false;
   }
   if (rinseEnd && millis() > rinseEnd) {
     digitalWrite(RINSE_PIN, RELAY_OFF); rinseEnd = 0;
+    if (Firebase.ready()) { FirebaseJson lastRun; lastRun.set("lastRinse/.sv", "timestamp"); Firebase.RTDB.updateNode(&fbdo, "/system", &lastRun); }
     notifyEvent("Rinse System", rinseManual ? "Manual Rinse Stopped" : "Rinse Completed",
                 rinseManual ? "Manual rinse operation has stopped." : "The rinse process has been completed successfully.", rinseManual ? "INFO" : "SUCCESS");
     rinseManual = false;
   }
+
+  if (millis() - lastGsmCheck > 15000) {
+    lastGsmCheck = millis();
+    gsmConnected = checkGsmRegistration();
+  }
+  serviceSmsQueue();
 
   if (WiFi.status() != WL_CONNECTED) {
     wifiReconnectPending = true;
@@ -194,6 +301,11 @@ void loop() {
   }
 
   if (!Firebase.ready()) return;
+
+  if (lastSmsSettingsRead == 0 || millis() - lastSmsSettingsRead > 60000) {
+    lastSmsSettingsRead = millis();
+    if (Firebase.RTDB.getString(&fbdo, "/settings/farmerPhone")) farmerPhone = fbdo.stringData();
+  }
 
   if (!systemOnlineAnnounced) {
     notifyEvent("Connectivity", "System Online", "The controller is online and connected to Firebase.", "SUCCESS");
@@ -239,10 +351,18 @@ void loop() {
     }
 
     FirebaseJson s;
-    if (level >= 0) s.set("feedLevel", level);
+    s.set("feedLevel", level);
+    s.set("feedDistance", latestFeedDistanceCm);
     s.set("feederStatus", feedEnd ? "running" : "idle");
     s.set("rinseStatus", rinseEnd ? "running" : "idle");
+    s.set("pumpStatus", rinseEnd ? "on" : "off");
+    s.set("feederStatusReason", level < 0 ? "SENSOR_ERROR" : level == 0 ? "EMPTY" : level <= 20 ? "LOW" : level >= 80 ? "FULL" : "NORMAL");
+    s.set("systemStatus", "ONLINE");
+    s.set("wifiStatus", "CONNECTED");
+    s.set("firebaseStatus", "CONNECTED");
+    s.set("gsmStatus", gsmConnected ? "CONNECTED" : "DISCONNECTED");
     s.set("lastSeen/.sv", "timestamp");
+    s.set("updatedAt/.sv", "timestamp");
     Firebase.RTDB.updateNode(&fbdo, "/system", &s);
 
     if (level >= 0 && level < 15 &&

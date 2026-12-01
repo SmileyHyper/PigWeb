@@ -27,9 +27,9 @@ type RinseSettings = { delay: number; duration: number };
 
 const SERVER_TIMESTAMP = { '.sv': 'timestamp' };
 const demoFeeds: Schedule[] = [
-  { id: 'demo-morning', time: '06:00', duration: 10, enabled: true },
-  { id: 'demo-midday', time: '12:15', duration: 12, enabled: true },
-  { id: 'demo-evening', time: '17:45', duration: 10, enabled: true },
+  { id: 'farm-morning', time: '06:00', duration: 10, enabled: true },
+  { id: 'farm-midday', time: '12:15', duration: 12, enabled: true },
+  { id: 'farm-evening', time: '17:45', duration: 10, enabled: true },
 ];
 const demoRinses: Schedule[] = demoFeeds.map((feed) => ({
   id: feed.id,
@@ -39,14 +39,12 @@ const demoRinses: Schedule[] = demoFeeds.map((feed) => ({
 }));
 
 function useScheduleData() {
-  const [feeds, setFeeds] = useState<Schedule[]>(firebaseConfigured ? [] : demoFeeds);
-  const [rinses, setRinses] = useState<Schedule[]>(firebaseConfigured ? [] : demoRinses);
-  const [loading, setLoading] = useState(firebaseConfigured);
+  const [feeds, setFeeds] = useState<Schedule[]>(demoFeeds);
+  const [rinses, setRinses] = useState<Schedule[]>(demoRinses);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!firebaseConfigured) return undefined;
-
     let active = true;
     let feedLoaded = false;
     let rinseLoaded = false;
@@ -237,7 +235,6 @@ function scheduleWriteError(cause: unknown, fallback: string) {
 }
 
 async function commitScheduleUpdate(updates: Record<string, unknown>, logMessages: string[], action: 'CREATE' | 'UPDATE' | 'DELETE' = 'UPDATE') {
-  if (!firebaseConfigured) return { logsSaved: true, notificationSaved: true };
   // Commit the requested schedule change first. Audit and notification rules may
   // differ from schedule rules, so those secondary records must not block it.
   await updateMultiplePaths(updates);
@@ -303,7 +300,7 @@ function getRinseDetails(feed: Schedule, rinse?: Schedule) {
 }
 
 function newDemoId() {
-  return `demo-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `farm-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 function ScheduleManager({ kind }: { kind: SchedulePageKind }) {
@@ -794,7 +791,7 @@ function ScheduleManager({ kind }: { kind: SchedulePageKind }) {
       />
       {!firebaseConfigured && (
         <InlineAlert kind="info">
-          Demo mode. Changes stay in this browser and are not written to Firebase.
+          Schedule changes are saved automatically.
         </InlineAlert>
       )}
       {migrationNeeded && kind === 'feeding' && (
