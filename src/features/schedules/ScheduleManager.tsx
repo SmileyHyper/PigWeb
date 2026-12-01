@@ -228,12 +228,24 @@ function putSchedule(updates: Record<string, unknown>, path: string, schedule: S
   };
 }
 
+function scheduleWriteError(cause: unknown, fallback: string) {
+  const message = cause instanceof Error ? cause.message : '';
+  if (/PERMISSION_DENIED|permission denied/i.test(message)) {
+    return 'Firebase rejected the schedule write. The signed-in user needs write access to /feedingSchedules and /rinseSchedules. Check deployed Realtime Database rules for HH:MM time, numeric duration, boolean enabled, and createdAt server timestamp.';
+  }
+  return message || fallback;
+}
+
 async function commitScheduleUpdate(updates: Record<string, unknown>, logMessages: string[], action: 'CREATE' | 'UPDATE' | 'DELETE' = 'UPDATE') {
-  if (!firebaseConfigured) return;
+  if (!firebaseConfigured) return { logsSaved: true, notificationSaved: true };
+  // Commit the requested schedule change first. Audit and notification rules may
+  // differ from schedule rules, so those secondary records must not block it.
+  await updateMultiplePaths(updates);
+  const logUpdates: Record<string, unknown> = {};
   const messages = logMessages.length ? logMessages : ['Schedule changes saved.'];
   for (const message of messages) {
     const id = createPushKey('/logs');
-    updates[`logs/${id}`] = {
+    logUpdates[`logs/${id}`] = {
       type: 'CRUD', category: 'SCHEDULE', action, message,
       status: 'SUCCESS', timestamp: SERVER_TIMESTAMP,
     };
@@ -244,12 +256,29 @@ async function commitScheduleUpdate(updates: Record<string, unknown>, logMessage
   const disabled = /disabled/i.test(message);
   const activated = /enabled/i.test(message);
   const target = /rinse/i.test(message) ? 'Rinse' : 'Feeding';
-  updates[`notifications/${notificationId}`] = {
+  const notificationUpdate = {
     title: deleted ? 'Schedule Removed' : disabled ? 'Schedule Disabled' : activated ? 'Schedule Activated' : `${target} Schedule Updated`,
     category: 'Schedule', priority: deleted || disabled ? 'WARNING' : 'SUCCESS',
-    message, read: false, timestamp: SERVER_TIMESTAMP,
+    message, read: false, timestamp: Date.now(),
   };
-  await updateMultiplePaths(updates);
+  const [logsResult, notificationResult] = await Promise.allSettled([
+    updateMultiplePaths(logUpdates),
+    updateMultiplePaths({ [`notifications/${notificationId}`]: notificationUpdate }),
+  ]);
+  return {
+    logsSaved: logsResult.status === 'fulfilled',
+    notificationSaved: notificationResult.status === 'fulfilled',
+  };
+}
+
+function scheduleActivityWarning(result: { logsSaved: boolean; notificationSaved: boolean }) {
+  const deniedPaths = [
+    ...(!result.logsSaved ? ['/logs'] : []),
+    ...(!result.notificationSaved ? ['/notifications'] : []),
+  ];
+  return deniedPaths.length
+    ? `Schedule saved, but Firebase denied ${deniedPaths.join(' and ')} write access. Check the deployed Realtime Database rules for those paths.`
+    : '';
 }
 
 function upsertSchedule(items: Schedule[], next: Schedule) {
@@ -451,13 +480,14 @@ function ScheduleManager({ kind }: { kind: SchedulePageKind }) {
     setBusy(true);
     setPageError('');
     try {
-      await commitScheduleUpdate(updates, logMessages, currentFeed ? 'UPDATE' : 'CREATE');
+      const activityResult = await commitScheduleUpdate(updates, logMessages, currentFeed ? 'UPDATE' : 'CREATE');
       setFeeds((current) => upsertSchedule(current, nextFeed));
       setRinses((current) => upsertSchedule(current, nextRinse));
       setToast('Feeding and linked rinse schedules saved.');
+      setPageError(scheduleActivityWarning(activityResult));
       closeFeedModal();
     } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : 'Could not save both schedules. No schedule changes were applied.');
+      setFormError(scheduleWriteError(cause, 'Could not save both schedules. No schedule changes were applied.'));
     } finally {
       setBusy(false);
     }
@@ -494,11 +524,12 @@ function ScheduleManager({ kind }: { kind: SchedulePageKind }) {
     setBusy(true);
     setPageError('');
     try {
-      await commitScheduleUpdate(updates, logMessages, 'UPDATE');
+      const activityResult = await commitScheduleUpdate(updates, logMessages, 'UPDATE');
       setFeeds(nextFeeds);
       setRinses(nextRinses);
+      setPageError(scheduleActivityWarning(activityResult));
     } catch (cause) {
-      setPageError(cause instanceof Error ? cause.message : 'Could not update the feeding and linked rinse together.');
+      setPageError(scheduleWriteError(cause, 'Could not update the feeding and linked rinse together.'));
     } finally {
       setBusy(false);
     }
@@ -515,12 +546,13 @@ function ScheduleManager({ kind }: { kind: SchedulePageKind }) {
     setBusy(true);
     setPageError('');
     try {
-      await commitScheduleUpdate(updates, logMessages, 'DELETE');
+      const activityResult = await commitScheduleUpdate(updates, logMessages, 'DELETE');
       setFeeds((current) => current.filter((entry) => entry.id !== feed.id));
       if (rinse) setRinses((current) => current.filter((entry) => entry.id !== feed.id));
       setToast('Feeding routine and linked rinse removed.');
+      setPageError(scheduleActivityWarning(activityResult));
     } catch (cause) {
-      setPageError(cause instanceof Error ? cause.message : 'Could not delete the feeding and linked rinse together.');
+      setPageError(scheduleWriteError(cause, 'Could not delete the feeding and linked rinse together.'));
     } finally {
       setBusy(false);
     }
@@ -559,12 +591,13 @@ function ScheduleManager({ kind }: { kind: SchedulePageKind }) {
     setBusy(true);
     setPageError('');
     try {
-      await commitScheduleUpdate(updates, [`Updated linked rinse schedule for ${rinseModalFeed.time}.`], 'UPDATE');
+      const activityResult = await commitScheduleUpdate(updates, [`Updated linked rinse schedule for ${rinseModalFeed.time}.`], 'UPDATE');
       setRinses(nextRinses);
       setToast('Linked rinse schedule saved.');
+      setPageError(scheduleActivityWarning(activityResult));
       setRinseModalId(null);
     } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : 'Could not update the linked rinse schedule.');
+      setFormError(scheduleWriteError(cause, 'Could not update the linked rinse schedule.'));
     } finally {
       setBusy(false);
     }
@@ -703,12 +736,13 @@ function ScheduleManager({ kind }: { kind: SchedulePageKind }) {
         setBusy(false);
         return;
       }
-      await commitScheduleUpdate(updates, logMessages);
+      const activityResult = await commitScheduleUpdate(updates, logMessages);
       setRinses(nextRinses);
       setLegacyChoices({});
       setToast(`Rinse migration applied. ${linkCount} Firebase path updates were included.`);
+      setPageError(scheduleActivityWarning(activityResult));
     } catch (cause) {
-      setPageError(cause instanceof Error ? cause.message : 'Migration failed. No linked schedule changes were applied.');
+      setPageError(scheduleWriteError(cause, 'Migration failed. No linked schedule changes were applied.'));
     } finally {
       setBusy(false);
     }

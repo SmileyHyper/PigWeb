@@ -170,6 +170,11 @@ export async function updateAtPath(path: string, value: Record<string, unknown>)
   await update(ref(database, path), value);
 }
 
+export async function setAtPath<T>(path: string, value: T) {
+  if (!database) throw new Error('Firebase Realtime Database is not configured.');
+  await set(ref(database, path), value);
+}
+
 export async function removeAtPath(path: string) {
   if (!database) throw new Error('Firebase Realtime Database is not configured.');
   await remove(ref(database, path));

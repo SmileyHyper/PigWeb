@@ -12,7 +12,8 @@ import {
 import { Link, Route, Router as WouterRouter, Switch, useLocation } from 'wouter';
 import {
   addWithServerTimestamp, firebaseConfigured, initializeDatabase, removeAtPath, signIn,
-  signOutUser, subscribeToAuth, subscribeToCollection, subscribeToPath, updateAtPath,
+  readCollection, setAtPath, signOutUser, subscribeToAuth, subscribeToCollection,
+  subscribeToPath, updateAtPath,
 } from '@/lib/firebase';
 import { FeedingSchedulesPage, RinseSchedulesPage } from '@/features/schedules/ScheduleManager';
 
@@ -20,7 +21,7 @@ type System = {
   feedLevel: number; feedDistance: number; feederStatus: 'IDLE' | 'RUNNING';
   feederStatusReason: string; rinseStatus: 'IDLE' | 'RUNNING'; pumpStatus: 'ON' | 'OFF';
   systemStatus: 'ONLINE' | 'OFFLINE'; wifiStatus: string; firebaseStatus: string;
-  gsmStatus: string; lastFeeding: number; lastRinse: number; updatedAt: number;
+  gsmStatus: string; lastFeeding: number; lastRinse: number; updatedAt: number; lastSeen?: number;
 };
 type Schedule = { id: string; time: string; duration: number; enabled: boolean; createdAt?: number };
 type Log = { id: string; type: string; category?: string; action?: string; message: string; status?: string; timestamp: number };
@@ -55,7 +56,10 @@ function useFirebaseValue<T>(path: string, fallback: T) {
   return value;
 }
 function displayTimestamp(value: number) { return value ? new Date(value).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Never'; }
-function isCrudLog(log: Log) { return log.type.toUpperCase() === 'CRUD' || log.category?.toUpperCase() === 'CRUD'; }
+function isScheduleSettingsChange(log: Log) {
+  const category = log.category?.toUpperCase();
+  return log.type.toUpperCase() === 'CRUD' && (category === 'SCHEDULE' || category === 'SETTINGS');
+}
 function notificationPriority(item: Notification): NonNullable<Notification['priority']> {
   if (item.priority) return item.priority;
   const text = `${item.title ?? ''} ${item.message}`.toLowerCase();
@@ -106,13 +110,68 @@ function StatusBadge({ status }: { status: string }) { const good = ['SUCCESS', 
 function Shell({ children }: { children: ReactNode }) {
   const [location, setLocation] = useLocation(); const [open, setOpen] = useState(false);
   const notifications = useFirebaseCollection<Notification>('/notifications', demoNotifications);
+  const system = useFirebaseValue<Partial<System>>('/system', demoSystem);
+  const settings = useFirebaseValue<Settings>('/settings', defaultSettings);
+  const [clock, setClock] = useState(Date.now());
   const [demoUnreadCount, setDemoUnreadCount] = useState(demoNotifications.filter(item => !item.read).length);
+  useEffect(() => { const timer = window.setInterval(() => setClock(Date.now()), 15000); return () => window.clearInterval(timer); }, []);
+  const systemOffline = Boolean(system.lastSeen && clock - system.lastSeen > 60000);
+  useEffect(() => {
+    const lastSeen = system.lastSeen;
+    if (!firebaseConfigured || !systemOffline || !lastSeen) return;
+    const id = `system-offline-${lastSeen}`;
+    const storageKey = `sfd-notification-${id}`;
+    if (localStorage.getItem(storageKey)) return;
+    localStorage.setItem(storageKey, 'pending');
+    let cancelled = false;
+    let completed = false;
+    void readCollection<Notification>('/notifications').then(existing => {
+      if (cancelled) { localStorage.removeItem(storageKey); return; }
+      if (existing.some(item => item.id === id)) { completed = true; return; }
+      return setAtPath(`/notifications/${id}`, {
+        title: 'System Offline', category: 'Connectivity', priority: 'CRITICAL',
+        message: `The controller stopped updating. Last connection: ${displayTimestamp(lastSeen)}.`,
+        timestamp: { '.sv': 'timestamp' }, read: false,
+      }).then(() => { completed = true; });
+    }).catch(() => localStorage.removeItem(storageKey));
+    return () => { cancelled = true; if (!completed) localStorage.removeItem(storageKey); };
+  }, [systemOffline, system.lastSeen]);
+  useEffect(() => {
+    if (!firebaseConfigured || typeof system.feedLevel !== 'number') return;
+    const storageKey = 'sfd-low-feed-alert-active';
+    if (system.feedLevel > settings.lowFeedThreshold) {
+      localStorage.removeItem(storageKey);
+      return;
+    }
+    if (localStorage.getItem(storageKey)) return;
+    localStorage.setItem(storageKey, 'pending');
+    let cancelled = false;
+    let completed = false;
+    void readCollection<Notification>('/notifications').then(async existing => {
+      if (cancelled) { localStorage.removeItem(storageKey); return; }
+      if (existing.some(item => item.category === 'Feeding' && item.title === 'Low Feed Level' && !item.read)) {
+        completed = true;
+        localStorage.setItem(storageKey, 'active');
+        return;
+      }
+      await addWithServerTimestamp('/notifications', {
+        title: 'Low Feed Level', category: 'Feeding', priority: 'WARNING',
+        message: `Feed level is ${Math.round(system.feedLevel)}%, at or below the ${settings.lowFeedThreshold}% threshold. Refill the container soon.`,
+        read: false,
+      }, 'timestamp');
+      completed = true;
+      localStorage.setItem(storageKey, 'active');
+    }).catch(() => localStorage.removeItem(storageKey));
+    return () => { cancelled = true; if (!completed) localStorage.removeItem(storageKey); };
+  }, [system.feedLevel, settings.lowFeedThreshold]);
   useEffect(() => {
     const updateCount = (event: Event) => setDemoUnreadCount((event as CustomEvent<number>).detail);
     window.addEventListener('demo-notification-count', updateCount);
     return () => window.removeEventListener('demo-notification-count', updateCount);
   }, []);
-  const unreadCount = firebaseConfigured ? notifications.filter(item => !item.read).length : demoUnreadCount;
+  const unreadCount = firebaseConfigured && notifications.length > 0
+    ? notifications.filter(item => !item.read).length
+    : demoUnreadCount;
   const signOut = async () => { await signOutUser(); localStorage.removeItem('sfd-auth'); setLocation('/login'); };
   return <div className="app-shell"><aside className={`sidebar ${open ? 'open' : ''}`}><Brand /><nav>{navGroups.map(group => <div key={group.label}><div className="nav-section">{group.label}</div>{group.items.map(item => { const Icon = item.icon; return <Link key={item.href} href={item.href} className={`nav-link ${location === item.href ? 'active' : ''}`} onClick={() => setOpen(false)} data-testid={`link-${item.label.toLowerCase().replaceAll(' ', '-')}`}><Icon /><span>{item.label}</span>{item.href === '/notifications' && unreadCount > 0 && <span className="nav-count">{unreadCount > 99 ? '99+' : unreadCount}</span>}</Link>; })}</div>)}</nav><div className="user-mini"><div className="avatar">FM</div><div><div className="user-name">Farm manager</div><div className="user-role">Protected workspace</div></div><button className="sidebar-logout" onClick={signOut} aria-label="Sign out"><LogOut size={15} /></button></div></aside><main className={`main-area ${location === '/' ? 'overview-main' : ''}`}><header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setOpen(!open)} aria-label="Open menu"><Menu size={20} /></button>
 <span className="crumb"><strong>{pageName(location)}</strong></span></div><div className="top-actions"><Link href="/notifications" className="icon-button" aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications'}><Bell />{unreadCount > 0 && <span className="icon-count">{unreadCount > 99 ? '99+' : unreadCount}</span>}</Link><Link href="/settings" className="icon-button" aria-label="Settings"><Settings /></Link></div></header>{children}</main></div>;
@@ -122,34 +181,49 @@ function Overview() {
   const system = useFirebaseValue<System>('/system', demoSystem);
   const schedules = useFirebaseCollection<Schedule>('/feedingSchedules', demoSchedules);
   const next = useMemo(() => schedules.filter(s => s.enabled).sort((a, b) => a.time.localeCompare(b.time))[0], [schedules]);
-  const logs = useFirebaseCollection<Log>('/logs', demoLogs, 50).filter(isCrudLog).sort((a, b) => b.timestamp - a.timestamp).slice(0, 4);
+  const logs = useFirebaseCollection<Log>('/logs', demoLogs, 50).filter(isScheduleSettingsChange).sort((a, b) => b.timestamp - a.timestamp).slice(0, 4);
+  const notifications = useFirebaseCollection<Notification>('/notifications', demoNotifications).sort((a, b) => b.timestamp - a.timestamp).slice(0, 4);
   return (
     <div className="page overview-page">
-      <PageHeading eyebrow="Live control room" title="Farm overview" subtitle="A clear view of the systems keeping the barn on schedule." action={<Link className="button button-primary" href="/manual"><Power /> Manual controls</Link>} />
+      <PageHeading eyebrow="Live control room" title="Farm overview" subtitle="A clear view of the systems keeping the barn on schedule." />
 
       <div className="grid stats-grid">
         <div className="stat-card"><Utensils className="stat-icon" /><span className="stat-label">Feed level</span><strong className="stat-value">{system.feedLevel < 0 ? '—' : `${system.feedLevel}%`}</strong><span className="stat-note">{system.feederStatusReason}</span></div>
-        <div className="stat-card"><Waves className="stat-icon" /><span className="stat-label">Feeder status</span><strong className="stat-value">{system.feederStatus}</strong><span className="stat-note">{system.feederStatusReason}</span></div>
+        <div className="stat-card"><Waves className="stat-icon" /><span className="stat-label">Feeder status</span><strong className="stat-value">{system.feederStatus.charAt(0) + system.feederStatus.slice(1).toLowerCase()}</strong><span className="stat-note">{system.feederStatusReason}</span></div>
         <div className="stat-card"><Clock3 className="stat-icon" /><span className="stat-label">Next feeding</span><strong className="stat-value">{next?.time || '—'}</strong><span className="stat-note">{next ? `${next.duration} seconds` : 'No enabled schedule'}</span></div>
         <div className="stat-card"><Wifi className="stat-icon" /><span className="stat-label">System</span><strong className="stat-value">{system.systemStatus}</strong><span className="stat-note">{system.wifiStatus}</span></div>
       </div>
 
-      <section className="panel activity-panel" style={{ marginBottom: 16 }}>
+      <div className="overview-lower-grid">
+      <section className="panel overview-feed-panel">
         <div className="panel-header">
-          <div><h2 className="panel-title">Recent activity</h2><p className="panel-subtitle">Latest events from the farm</p></div>
+          <div><h2 className="panel-title">Notifications</h2><p className="panel-subtitle">Latest farm alerts</p></div>
+          <Link href="/notifications" className="text-link">View all <ChevronRight size={13} /></Link>
+        </div>
+        <div className="overview-notification-list">
+          {notifications.length ? notifications.map(item => <div className={`overview-notification ${item.read ? '' : 'unread'}`} key={item.id}>
+            <span className={`notification-priority priority-${notificationPriority(item).toLowerCase()}`}>{notificationPriority(item)}</span>
+            <div className="overview-notification-body"><strong>{notificationTitle(item)}</strong><p>{item.message}</p><time>{displayTimestamp(item.timestamp)}</time></div>
+          </div>) : <div className="overview-empty">No notifications yet.</div>}
+        </div>
+      </section>
+      <section className="panel activity-panel">
+        <div className="panel-header">
+          <div><h2 className="panel-title">Recent activity</h2><p className="panel-subtitle">Latest schedule and settings changes</p></div>
           <Link href="/logs" className="text-link">View all <ChevronRight size={13} /></Link>
         </div>
         <div className="activity-list">
-          {logs.map(log => (
+          {logs.length ? logs.map(log => (
             <div className="activity-row" key={log.id}>
               <span className="activity-time">{displayTimestamp(log.timestamp)}</span>
               <span className="activity-dot"><Activity /></span>
               <div><div className="activity-event">{log.message}</div><div className="activity-device">{log.category || 'CRUD'} · {log.action || 'UPDATE'}</div></div>
               <StatusBadge status={log.status || 'SUCCESS'} />
             </div>
-          ))}
+          )) : <div className="overview-empty">No schedule or settings changes yet.</div>}
         </div>
       </section>
+      </div>
 
     </div>
   );
@@ -369,11 +443,12 @@ function Monitoring() {
   return <div className="page"><PageHeading eyebrow="Live telemetry" title="Monitoring" subtitle="The sensor and controller values available in the deployed schema." action={<button className="button button-secondary" onClick={() => location.reload()}><RefreshCw /> Refresh</button>} /><div className="panel system-hero" style={{ marginBottom: 16 }}><div className="hero-top"><div><div className="hero-kicker">Last updated {displayTimestamp(system.updatedAt)}</div><div className="hero-title">{system.systemStatus === 'ONLINE' ? 'Core readings are healthy' : 'Controller is offline'}</div></div><StatusBadge status={system.systemStatus} /></div><div className="hero-metrics"><div className="hero-metric"><strong>{system.feederStatus}</strong><span>Feeder</span></div><div className="hero-metric"><strong>{system.rinseStatus}</strong><span>Rinse</span></div><div className="hero-metric"><strong>{system.pumpStatus}</strong><span>Pump</span></div></div></div><div className="grid sensor-grid">{readings.map(reading => <div className="panel sensor-card" key={reading.label}><div className="panel-header"><div><h2 className="panel-title">{reading.label}</h2><p className="panel-subtitle">{reading.detail}</p></div><Gauge size={16} /></div><div><span className="sensor-value">{reading.value < 0 ? '—' : reading.value}</span><span className="sensor-unit">{reading.value < 0 ? 'unknown' : reading.unit}</span></div></div>)}</div></div>;
 }
 
-function Logs() { const [query, setQuery] = useState(''); const logs = useFirebaseCollection<Log>('/logs', demoLogs, 50).filter(isCrudLog).sort((a, b) => b.timestamp - a.timestamp); const filtered = logs.filter(log => `${log.category || 'CRUD'} ${log.action || ''} ${log.message}`.toLowerCase().includes(query.toLowerCase())); return <div className="page"><PageHeading eyebrow="Change history" title="Activity logs" subtitle="Recent create, update, and delete changes made in the dashboard." /><section className="panel table-panel"><div className="table-toolbar"><div><h2 className="panel-title">Recent changes</h2><p className="panel-subtitle">Showing {filtered.length} of the latest {logs.length} changes</p></div><div className="search-wrap"><Search /><input type="search" placeholder="Search changes" value={query} onChange={e => setQuery(e.target.value)} /></div></div>{filtered.length ? <table className="data-table"><thead><tr><th>Timestamp (Philippines)</th><th>Area</th><th>Action</th><th>Change</th></tr></thead><tbody>{filtered.map(log => <tr key={log.id}><td className="mono">{displayTimestamp(log.timestamp)}</td><td><span className="badge badge-neutral">{log.category || 'CRUD'}</span></td><td><span className="badge badge-neutral">{log.action || 'UPDATE'}</span></td><td><strong>{log.message}</strong></td></tr>)}</tbody></table> : <div className="empty"><Search /><h3>No recent changes</h3><p>Create, update, or delete a schedule or setting to see it recorded here.</p></div>}</section></div>; }
+function Logs() { const [query, setQuery] = useState(''); const logs = useFirebaseCollection<Log>('/logs', demoLogs, 50).filter(isScheduleSettingsChange).sort((a, b) => b.timestamp - a.timestamp); const filtered = logs.filter(log => `${log.category} ${log.action || ''} ${log.message}`.toLowerCase().includes(query.toLowerCase())); return <div className="page"><PageHeading eyebrow="Change history" title="Activity logs" subtitle="Recent schedule and settings create, update, and delete changes." /><section className="panel table-panel"><div className="table-toolbar"><div><h2 className="panel-title">Recent changes</h2><p className="panel-subtitle">Showing {filtered.length} of the latest {logs.length} changes</p></div><div className="search-wrap"><Search /><input type="search" placeholder="Search changes" value={query} onChange={e => setQuery(e.target.value)} /></div></div>{filtered.length ? <table className="data-table"><thead><tr><th>Timestamp (Philippines)</th><th>Area</th><th>Action</th><th>Change</th></tr></thead><tbody>{filtered.map(log => <tr key={log.id}><td className="mono">{displayTimestamp(log.timestamp)}</td><td><span className="badge badge-neutral">{log.category}</span></td><td><span className="badge badge-neutral">{log.action || 'UPDATE'}</span></td><td><strong>{log.message}</strong></td></tr>)}</tbody></table> : <div className="empty"><Search /><h3>No recent changes</h3><p>Create, update, or delete a schedule or setting to see it recorded here.</p></div>}</section></div>; }
 function Notifications() {
   const liveItems = useFirebaseCollection<Notification>('/notifications', demoNotifications);
   const [demoItems, setDemoItems] = useState(demoNotifications);
-  const items = [...(firebaseConfigured ? liveItems : demoItems)].sort((a, b) => b.timestamp - a.timestamp);
+  const showingDemo = !firebaseConfigured || liveItems.length === 0;
+  const items = [...(showingDemo ? demoItems : liveItems)].sort((a, b) => b.timestamp - a.timestamp);
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [categoryFilter, setCategoryFilter] = useState('All categories');
   const [toast, setToast] = useState('');
@@ -381,22 +456,22 @@ function Notifications() {
   const visible = items.filter(item => (filter === 'all' || !item.read)
     && (categoryFilter === 'All categories' || notificationCategory(item) === categoryFilter));
   const markRead = async (item: Notification) => {
-    if (!firebaseConfigured) { setDemoItems(current => { const next = current.map(value => value.id === item.id ? { ...value, read: !value.read } : value); announceDemoUnread(next); return next; }); return; }
+    if (showingDemo) { setDemoItems(current => { const next = current.map(value => value.id === item.id ? { ...value, read: !value.read } : value); announceDemoUnread(next); return next; }); return; }
     try { await updateAtPath(`/notifications/${item.id}`, { read: !item.read }); }
     catch { setToast('Could not update notification. Check Firebase permissions.'); }
   };
   const clearItem = async (item: Notification) => {
-    if (!firebaseConfigured) { setDemoItems(current => { const next = current.filter(value => value.id !== item.id); announceDemoUnread(next); return next; }); return; }
+    if (showingDemo) { setDemoItems(current => { const next = current.filter(value => value.id !== item.id); announceDemoUnread(next); return next; }); return; }
     try { await removeAtPath(`/notifications/${item.id}`); }
     catch { setToast('Could not clear notification. Check Firebase permissions.'); }
   };
   const markAllRead = async () => {
-    if (!firebaseConfigured) { setDemoItems(current => { const next = current.map(item => ({ ...item, read: true })); announceDemoUnread(next); return next; }); return; }
+    if (showingDemo) { setDemoItems(current => { const next = current.map(item => ({ ...item, read: true })); announceDemoUnread(next); return next; }); return; }
     try { await Promise.all(unread.map(item => updateAtPath(`/notifications/${item.id}`, { read: true }))); }
     catch { setToast('Could not update notifications. Check Firebase permissions.'); }
   };
   const clearAll = async () => {
-    if (!firebaseConfigured) { setDemoItems([]); announceDemoUnread([]); return; }
+    if (showingDemo) { setDemoItems([]); announceDemoUnread([]); return; }
     try { await Promise.all(items.map(item => removeAtPath(`/notifications/${item.id}`))); }
     catch { setToast('Could not clear all notifications. Check Firebase permissions.'); }
   };
@@ -432,12 +507,42 @@ function Notifications() {
 }
 
 function SettingsPage() {
-  const savedSettings = useFirebaseValue<Partial<Settings>>('/settings', defaultSettings); const [form, setForm] = useState<Settings>({ ...defaultSettings, ...savedSettings }); const [toast, setToast] = useState('');
+  const savedSettings = useFirebaseValue<Partial<Settings>>('/settings', defaultSettings);
+  const [form, setForm] = useState<Settings>({ ...defaultSettings, ...savedSettings });
+  const [toast, setToast] = useState('');
+  const [busy, setBusy] = useState(false);
   useEffect(() => setForm(current => ({ ...current, ...savedSettings })), [savedSettings]);
   const change = (key: keyof Settings, value: string | boolean) => setForm(current => ({ ...current, [key]: typeof value === 'boolean' ? value : ['farmerName', 'farmerPhone', 'timezone'].includes(key) ? value : Number(value) }));
-  const save = async () => { try { if (firebaseConfigured) { await updateAtPath('/settings', form); await addWithServerTimestamp('/logs', { type: 'CRUD', category: 'SETTINGS', action: 'UPDATE', message: 'Farm settings updated.', status: 'SUCCESS' }, 'timestamp'); } setToast('Settings saved'); } catch { setToast('Could not save settings.'); } };
-  const setup = async () => { try { await initializeDatabase(); setToast('Firebase database structure initialized'); } catch { setToast('Could not initialize. Sign in and configure Firebase first.'); } };
-  return <div className="page"><PageHeading eyebrow="Farm configuration" title="Settings" subtitle="The singleton settings node is updated without overwriting fields outside this form." action={<button className="button button-secondary" onClick={setup}><DatabaseIcon /> Initialize database</button>} /><div className="panel settings-content"><div className="settings-section"><h2>Farm profile</h2><p>These values are stored under /settings.</p><div className="form-grid">{[['farmerName', 'Farmer name'], ['farmerPhone', 'Farmer phone'], ['timezone', 'Timezone']].map(([key, label]) => <div className="field" key={key}><label htmlFor={key}>{label}</label><input id={key} value={String(form[key as keyof Settings])} onChange={e => change(key as keyof Settings, e.target.value)} /></div>)}</div></div><div className="settings-section"><h2>Controller limits</h2><div className="form-grid">{[['lowFeedThreshold', 'Low feed threshold (%)'], ['containerHeightCm', 'Container height (cm)'], ['emptyDistanceCm', 'Empty distance (cm)'], ['fullDistanceCm', 'Full distance (cm)'], ['feederMaxRuntimeSec', 'Feeder max runtime (sec)'], ['pumpMaxRuntimeSec', 'Pump max runtime (sec)']].map(([key, label]) => <div className="field" key={key}><label htmlFor={key}>{label}</label><input id={key} type="number" value={Number(form[key as keyof Settings])} onChange={e => change(key as keyof Settings, e.target.value)} /></div>)}</div><div className="switch-line"><div><strong>System enabled</strong><small>Allow the controller to operate scheduled routines.</small></div><button className={`toggle ${form.systemEnabled ? 'on' : ''}`} onClick={() => change('systemEnabled', !form.systemEnabled)} aria-label="Toggle system enabled" /></div></div><div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}><button className="button button-primary" onClick={save}><Check /> Save changes</button></div></div>{toast && <Toast message={toast} onClose={() => setToast('')} />}</div>;
+  const save = async () => {
+    if (!firebaseConfigured) { setToast('Firebase is not configured. Add the VITE_FIREBASE_* settings and reload.'); return; }
+    setBusy(true);
+    setToast('');
+    const changed = Object.entries(form).some(([key, value]) => savedSettings[key as keyof Settings] !== value);
+    try {
+      await updateAtPath('/settings', form);
+      setToast('Settings saved to Firebase.');
+      if (changed) {
+        try {
+          await addWithServerTimestamp('/logs', { type: 'CRUD', category: 'SETTINGS', action: 'UPDATE', message: 'Farm settings updated.', status: 'SUCCESS' }, 'timestamp');
+        } catch {
+          setToast('Settings saved to Firebase, but Firebase denied the /logs write.');
+        }
+      }
+    } catch (cause) {
+      setToast(`Could not save settings to Firebase: ${cause instanceof Error ? cause.message : 'unknown error'}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setup = async () => {
+    if (!firebaseConfigured) { setToast('Firebase is not configured. Add the VITE_FIREBASE_* settings and reload.'); return; }
+    setBusy(true);
+    setToast('');
+    try { await initializeDatabase(); setToast('Firebase database structure initialized.'); }
+    catch (cause) { setToast(`Could not initialize Firebase: ${cause instanceof Error ? cause.message : 'unknown error'}`); }
+    finally { setBusy(false); }
+  };
+  return <div className="page"><PageHeading eyebrow="Farm configuration" title="Settings" subtitle="The singleton settings node is updated without overwriting fields outside this form." action={<button className="button button-secondary" onClick={setup} disabled={busy}><DatabaseIcon /> Initialize database</button>} /><div className="panel settings-content"><div className="settings-section"><h2>Farm profile</h2><p>These values are stored under /settings.</p><div className="form-grid">{[['farmerName', 'Farmer name'], ['farmerPhone', 'Farmer phone'], ['timezone', 'Timezone']].map(([key, label]) => <div className="field" key={key}><label htmlFor={key}>{label}</label><input id={key} value={String(form[key as keyof Settings])} onChange={e => change(key as keyof Settings, e.target.value)} disabled={busy} /></div>)}</div></div><div className="settings-section"><h2>Controller limits</h2><div className="form-grid">{[['lowFeedThreshold', 'Low feed threshold (%)'], ['containerHeightCm', 'Container height (cm)'], ['emptyDistanceCm', 'Empty distance (cm)'], ['fullDistanceCm', 'Full distance (cm)'], ['feederMaxRuntimeSec', 'Feeder max runtime (sec)'], ['pumpMaxRuntimeSec', 'Pump max runtime (sec)']].map(([key, label]) => <div className="field" key={key}><label htmlFor={key}>{label}</label><input id={key} type="number" value={Number(form[key as keyof Settings])} onChange={e => change(key as keyof Settings, e.target.value)} disabled={busy} /></div>)}</div><div className="switch-line"><div><strong>System enabled</strong><small>Allow the controller to operate scheduled routines.</small></div><button className={`toggle ${form.systemEnabled ? 'on' : ''}`} onClick={() => change('systemEnabled', !form.systemEnabled)} aria-label="Toggle system enabled" disabled={busy} /></div></div><div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}><button className="button button-primary" onClick={save} disabled={busy}><Check /> {busy ? 'Saving…' : 'Save changes'}</button></div></div>{toast && <Toast message={toast} onClose={() => setToast('')} />}</div>;
 }
 function DatabaseIcon() { return <FileText size={16} />; }
 function Login() {

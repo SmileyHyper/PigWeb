@@ -35,7 +35,7 @@ FirebaseData fbdo;
 FirebaseAuth auth;
 FirebaseConfig config;
 
-unsigned long feedEnd = 0, rinseEnd = 0, lastPoll = 0, lastStatus = 0, lastLowAlert = 0;
+unsigned long feedEnd = 0, rinseEnd = 0, lastPoll = 0, lastStatus = 0, lastLowAlert = 0, lastSensorAlert = 0;
 int lastRunMinute = -1;
 bool feedManual = false, rinseManual = false, wifiReconnectPending = false, systemOnlineAnnounced = false;
 
@@ -120,6 +120,26 @@ void checkSchedules(const char* path, bool isFeed, const char* nowHHMM) {
   }
 }
 
+void checkScheduleReminders(const char* path, bool isFeed, int nowMinute) {
+  if (!Firebase.RTDB.getJSON(&fbdo, path)) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, fbdo.payload()) || !doc.is<JsonObject>()) return;
+
+  for (JsonPair kv : doc.as<JsonObject>()) {
+    bool enabled = kv.value()["enabled"] | false;
+    const char* time = kv.value()["time"] | "";
+    int hour = -1, minute = -1;
+    if (!enabled || sscanf(time, "%d:%d", &hour, &minute) != 2 || hour > 23 || minute > 59) continue;
+    int minutesUntil = (hour * 60 + minute - nowMinute + 1440) % 1440;
+    if (minutesUntil == 5) {
+      notifyEvent(isFeed ? "Feeding" : "Rinse System",
+                  isFeed ? "Feeding Schedule Reminder" : "Rinse Schedule Reminder",
+                  isFeed ? "Your scheduled feeding will start in five minutes." : "Your scheduled rinse will start in five minutes.",
+                  "INFO");
+    }
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1000);
@@ -200,8 +220,11 @@ void loop() {
   struct tm t;
   if (getLocalTime(&t, 0) && t.tm_min != lastRunMinute) {
     lastRunMinute = t.tm_min;
+    int nowMinute = t.tm_hour * 60 + t.tm_min;
     char hhmm[6];
     snprintf(hhmm, sizeof(hhmm), "%02d:%02d", t.tm_hour, t.tm_min);
+    checkScheduleReminders("/feedingSchedules", true, nowMinute);
+    checkScheduleReminders("/rinseSchedules", false, nowMinute);
     checkSchedules("/feedingSchedules", true, hhmm);
     checkSchedules("/rinseSchedules", false, hhmm);
   }
@@ -209,6 +232,11 @@ void loop() {
   if (millis() - lastStatus > 10000) {
     lastStatus = millis();
     int level = feedLevelPercent();
+
+    if (level < 0 && (lastSensorAlert == 0 || millis() - lastSensorAlert > 30UL * 60UL * 1000UL)) {
+      lastSensorAlert = millis();
+      notifyEvent("Hardware", "Sensor Error", "The feed-level sensor is returning an invalid reading.", "WARNING");
+    }
 
     FirebaseJson s;
     if (level >= 0) s.set("feedLevel", level);
