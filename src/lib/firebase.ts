@@ -4,9 +4,12 @@ import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut,
+  createUserWithEmailAndPassword,
   type Auth,
   type User,
 } from 'firebase/auth';
+
+export type { User } from 'firebase/auth';
 import {
   getDatabase,
   get,
@@ -64,8 +67,8 @@ if (firebaseConfigured) {
   database = getDatabase(app);
 }
 
-export const firebaseAuth = auth;
-export const firebaseDatabase = database;
+export const firebaseAuth = auth || null;
+export const firebaseDatabase = database || null;
 
 export function subscribeToAuth(callback: (user: User | null) => void) {
   return auth ? onAuthStateChanged(auth, callback) : () => undefined;
@@ -74,6 +77,11 @@ export function subscribeToAuth(callback: (user: User | null) => void) {
 export function signIn(email: string, password: string) {
   if (!auth) throw new Error('Firebase Authentication is not configured.');
   return signInWithEmailAndPassword(auth, email, password);
+}
+
+export function signUp(email: string, password: string) {
+  if (!auth) throw new Error('Firebase Authentication is not configured.');
+  return createUserWithEmailAndPassword(auth, email, password);
 }
 
 export function signOutUser() {

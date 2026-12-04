@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import type { User } from '@/lib/firebase';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
@@ -11,12 +12,12 @@ import {
 } from 'lucide-react';
 import { Link, Route, Router as WouterRouter, Switch, useLocation } from 'wouter';
 import {
-  addWithServerTimestamp, firebaseAuthConfigured, firebaseConfigured, initializeDatabase, removeAtPath, signIn,
-  readCollection, setAtPath, signOutUser, subscribeToAuth, subscribeToCollection,
+  addWithServerTimestamp, firebaseAuth, firebaseAuthConfigured, firebaseConfigured, initializeDatabase, removeAtPath, signIn,
+  signUp, readCollection, setAtPath, signOutUser, subscribeToAuth, subscribeToCollection,
   subscribeToConnection, subscribeToPath, updateAtPath,
 } from '@/lib/firebase';
 import {
-  hydrateVirtualPath, setVirtualFirebaseWriter, startVirtualOperation,
+  hydrateVirtualPath, restockFeedLevel, setVirtualFirebaseWriter, startVirtualOperation,
   syncVirtualFarmToFirebase,
 } from '@/lib/virtual-farm';
 import { FeedingSchedulesPage, RinseSchedulesPage } from '@/features/schedules/ScheduleManager';
@@ -60,7 +61,7 @@ function useFirebaseValue<T>(path: string, fallback: T) {
   useEffect(() => subscribeToPath<T>(path, next => next && setValue(current => ({ ...current as object, ...next as object } as T))), [path]);
   return value;
 }
-function displayTimestamp(value: number) { return value ? new Date(value).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Never'; }
+function displayTimestamp(value: number) { return value ? new Date(value).toLocaleString('en-US', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : 'Never'; }
 function isScheduleSettingsChange(log: Log) {
   const category = log.category?.toUpperCase();
   return log.type.toUpperCase() === 'CRUD' && (category === 'SCHEDULE' || category === 'SETTINGS');
@@ -127,12 +128,19 @@ function nextEnabledFeeding(schedules: Schedule[], now = new Date()) {
 
 function Shell({ children }: { children: ReactNode }) {
   const [location, setLocation] = useLocation(); const [open, setOpen] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
   const notifications = useFirebaseCollection<Notification>('/notifications', demoNotifications);
   const system = useFirebaseValue<Partial<System>>('/system', demoSystem);
   const settings = useFirebaseValue<Settings>('/settings', defaultSettings);
   const [clock, setClock] = useState(Date.now());
   const [firebaseConnected, setFirebaseConnected] = useState<boolean | null>(firebaseConfigured ? null : true);
   const [demoUnreadCount, setDemoUnreadCount] = useState(demoNotifications.filter(item => !item.read).length);
+
+  useEffect(() => {
+    if (!firebaseAuthConfigured || !firebaseAuth) return;
+    return subscribeToAuth(setUser);
+  }, []);
+
   useEffect(() => { const timer = window.setInterval(() => setClock(Date.now()), 15000); return () => window.clearInterval(timer); }, []);
   useEffect(() => firebaseConfigured ? subscribeToConnection(setFirebaseConnected) : undefined, []);
   useEffect(() => {
@@ -196,9 +204,16 @@ function Shell({ children }: { children: ReactNode }) {
   }, []);
   const unreadCount = notifications.filter(item => !item.read).length;
   const signOut = async () => { await signOutUser(); localStorage.removeItem('sfd-auth'); setLocation('/login'); };
-  const connectionTitle = !firebaseConfigured || firebaseConnected ? 'Farm systems online' : firebaseConnected === null ? 'Connecting to farm database' : 'Farm database offline';
-  const connectionCopy = !firebaseConfigured ? 'Farm monitoring and scheduled routines are active.' : firebaseConnected ? 'Farm data is syncing in real time.' : firebaseConnected === null ? 'Connecting to real-time farm data.' : 'Farm routines continue locally while data sync reconnects.';
-  return <div className="app-shell"><aside className={`sidebar ${open ? 'open' : ''}`}><Brand /><nav>{navGroups.map(group => <div key={group.label}><div className="nav-section">{group.label}</div>{group.items.map(item => { const Icon = item.icon; return <Link key={item.href} href={item.href} className={`nav-link ${location === item.href ? 'active' : ''}`} onClick={() => setOpen(false)} data-testid={`link-${item.label.toLowerCase().replaceAll(' ', '-')}`}><Icon /><span>{item.label}</span>{item.href === '/notifications' && unreadCount > 0 && <span className="nav-count">{unreadCount > 99 ? '99+' : unreadCount}</span>}</Link>; })}</div>)}</nav><div className="connection-card"><div className="connection-title"><i className={`connection-dot ${firebaseConnected ? 'live' : ''}`} />{connectionTitle}</div><p className="connection-copy">{connectionCopy}</p></div><div className="user-mini"><div className="avatar">FM</div><div><div className="user-name">Farm manager</div><div className="user-role">Protected workspace</div></div><button className="sidebar-logout" onClick={signOut} aria-label="Sign out"><LogOut size={15} /></button></div></aside><main className={`main-area ${location === '/' ? 'overview-main' : ''}`}><header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setOpen(!open)} aria-label="Open menu"><Menu size={20} /></button>
+  const isOnline = system.systemStatus === 'ONLINE';
+  const isConnected = !firebaseConfigured || firebaseConnected || isOnline;
+
+  const connectionTitle = isConnected ? 'Farm systems online' : firebaseConnected === null ? 'Connecting to farm database' : 'Farm database offline';
+  const connectionCopy = isConnected ? 'Farm data is active.' : firebaseConnected === null ? 'Connecting to real-time farm data.' : 'Farm routines continue locally while data sync reconnects.';
+
+  const userEmail = user?.email || 'Farm manager';
+  const avatarInitials = user?.email ? user.email.slice(0, 2).toUpperCase() : 'FM';
+
+  return <div className="app-shell"><aside className={`sidebar ${open ? 'open' : ''}`}><Brand /><nav>{navGroups.map(group => <div key={group.label}><div className="nav-section">{group.label}</div>{group.items.map(item => { const Icon = item.icon; return <Link key={item.href} href={item.href} className={`nav-link ${location === item.href ? 'active' : ''}`} onClick={() => setOpen(false)} data-testid={`link-${item.label.toLowerCase().replaceAll(' ', '-')}`}><Icon /><span>{item.label}</span>{item.href === '/notifications' && unreadCount > 0 && <span className="nav-count">{unreadCount > 99 ? '99+' : unreadCount}</span>}</Link>; })}</div>)}</nav><div className="connection-card"><div className="connection-title"><i className={`connection-dot ${isConnected ? 'live' : ''}`} />{connectionTitle}</div><p className="connection-copy">{connectionCopy}</p></div><div className="user-mini"><div className="avatar">{avatarInitials}</div><div><div className="user-name">{userEmail}</div><div className="user-role">Protected workspace</div></div><button className="sidebar-logout" onClick={signOut} aria-label="Sign out"><LogOut size={15} /></button></div></aside><main className={`main-area ${location === '/' ? 'overview-main' : ''}`}><header className="topbar"><div className="topbar-left"><button className="mobile-menu" onClick={() => setOpen(!open)} aria-label="Open menu"><Menu size={20} /></button>
 <span className="crumb"><strong>{pageName(location)}</strong></span></div><div className="top-actions"><Link href="/notifications" className="icon-button" aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications'}><Bell />{unreadCount > 0 && <span className="icon-count">{unreadCount > 99 ? '99+' : unreadCount}</span>}</Link><Link href="/settings" className="icon-button" aria-label="Settings"><Settings /></Link></div></header>{children}</main></div>;
 }
 
@@ -649,7 +664,7 @@ function Login() {
       <div className="login-form-wrap">
         <form className="login-form" onSubmit={submit}>
           <p className="eyebrow">Swine Farm Control</p>
-          <h1>Welcome back.</h1>
+          <h1>LOGIN.</h1>
           <p className="lede">Sign in to your farm control room.</p>
           {error && <div className="alert">{error}</div>}
           <div className="field">
@@ -663,8 +678,81 @@ function Login() {
           <button className="button button-primary" style={{ width: '100%', marginTop: 22 }} disabled={busy}>
             <ShieldCheck /> {busy ? 'Checking credentials…' : 'Sign in securely'}
           </button>
-          <p className="login-help">
-            {firebaseAuthConfigured ? 'Protected by Firebase Authentication.' : 'Sign in to open your farm dashboard.'}
+          <p className="login-switch">
+            Don't have an account? <Link href="/signup">Sign up</Link>
+          </p>
+        </form>
+      </div>
+    </div>
+  );
+}
+function Signup() {
+  const [, setLocation] = useLocation();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const email = String(data.get('email'));
+    const password = String(data.get('password'));
+    const confirmPassword = String(data.get('confirmPassword'));
+
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+    try {
+      if (firebaseAuthConfigured) await signUp(email, password);
+      else localStorage.setItem('sfd-auth', 'signedIn');
+      setLocation('/');
+    } catch {
+      setError('We could not create your account. Check your details or Firebase permissions.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="login-page">
+      <div className="login-visual">
+        <Brand />
+        <div className="login-quote text-left text-[40px] leading-snug">
+          IoT-Based Precision Feeding and Timer Controlled Rinse System
+        </div>
+        <div className="login-note">Swine Farm Control keeps the small, important signals close.</div>
+      </div>
+      <div className="login-form-wrap">
+        <form className="login-form" onSubmit={submit}>
+          <p className="eyebrow">Swine Farm Control</p>
+          <h1>SIGN UP.</h1>
+          <p className="lede">Create your farm control room account.</p>
+          {error && <div className="alert">{error}</div>}
+          <div className="field">
+            <label htmlFor="signup-email">Email address</label>
+            <input id="signup-email" name="email" type="email" autoComplete="email" required />
+          </div>
+          <div className="field">
+            <label htmlFor="signup-password">Password</label>
+            <input id="signup-password" name="password" type="password" autoComplete="new-password" minLength={6} required />
+          </div>
+          <div className="field">
+            <label htmlFor="signup-confirm-password">Confirm password</label>
+            <input id="signup-confirm-password" name="confirmPassword" type="password" autoComplete="new-password" minLength={6} required />
+          </div>
+          <button className="button button-primary" style={{ width: '100%', marginTop: 22 }} disabled={busy}>
+            <ShieldCheck /> {busy ? 'Creating account…' : 'Create account'}
+          </button>
+          <p className="login-switch">
+            Already have an account? <Link href="/login">Sign in</Link>
           </p>
         </form>
       </div>
@@ -672,8 +760,8 @@ function Login() {
   );
 }
 function NotFound() { return <div className="page"><div className="empty"><CircleHelp /><h3>Page not found</h3><Link href="/" className="button button-primary">Back to control room</Link></div></div>; }
-function Protected({ children }: { children: ReactNode }) { const [location, setLocation] = useLocation(); const [user, setUser] = useState<unknown>(firebaseAuthConfigured ? undefined : localStorage.getItem('sfd-auth') ? { local: true } : null); const [ready, setReady] = useState(!firebaseAuthConfigured); useEffect(() => firebaseAuthConfigured ? subscribeToAuth(next => { setUser(next); setReady(true); }) : undefined, []); useEffect(() => { if (ready && !user && location !== '/login') setLocation('/login'); }, [ready, user, location, setLocation]); if (!ready || !user) return null; return <Shell>{children}</Shell>; }
-function Router() { return <Switch><Route path="/login" component={Login} /><Route path="/"><Protected><Overview /></Protected></Route><Route path="/feeding"><Protected><FeedingSchedulesPage /></Protected></Route><Route path="/rinse"><Protected><RinseSchedulesPage /></Protected></Route><Route path="/manual"><Protected><Manual /></Protected></Route><Route path="/monitoring"><Protected><Monitoring /></Protected></Route><Route path="/logs"><Protected><Logs /></Protected></Route><Route path="/notifications"><Protected><Notifications /></Protected></Route><Route path="/settings"><Protected><SettingsPage /></Protected></Route><Route component={NotFound} /></Switch>; }
+function Protected({ children }: { children: ReactNode }) { const [location, setLocation] = useLocation(); const [user, setUser] = useState<User | null>(firebaseAuthConfigured ? null : localStorage.getItem('sfd-auth') ? { local: true } as any : null); const [ready, setReady] = useState(!firebaseAuthConfigured); useEffect(() => firebaseAuthConfigured ? subscribeToAuth(next => { setUser(next); setReady(true); }) : undefined, []); useEffect(() => { if (ready && !user && location !== '/login' && location !== '/signup') setLocation('/login'); }, [ready, user, location, setLocation]); if (!ready || !user) return null; return <Shell>{children}</Shell>; }
+function Router() { return <Switch><Route path="/login" component={Login} /><Route path="/signup" component={Signup} /><Route path="/"><Protected><Overview /></Protected></Route><Route path="/feeding"><Protected><FeedingSchedulesPage /></Protected></Route><Route path="/rinse"><Protected><RinseSchedulesPage /></Protected></Route><Route path="/manual"><Protected><Manual /></Protected></Route><Route path="/monitoring"><Protected><Monitoring /></Protected></Route><Route path="/logs"><Protected><Logs /></Protected></Route><Route path="/notifications"><Protected><Notifications /></Protected></Route><Route path="/settings"><Protected><SettingsPage /></Protected></Route><Route component={NotFound} /></Switch>; }
 function RoutedErrorBoundary({ children }: { children: ReactNode }) { const [location] = useLocation(); return <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>; }
 const queryClient = new QueryClient();
 function FirebaseFarmBridge() {
