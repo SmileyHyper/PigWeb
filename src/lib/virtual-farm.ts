@@ -1,5 +1,6 @@
 type Row = Record<string, any>;
 type Listener = (value: any) => void;
+type FirebaseWriteMode = 'set' | 'update';
 
 const STORAGE_KEY = 'swine-farm-virtual-state-v2';
 const now = Date.now();
@@ -65,13 +66,13 @@ persist();
 const listeners = new Set<{ path: string; callback: Listener; collection: boolean; limit?: number }>();
 let busy = false;
 let lastTriggeredMinute = '';
-let firebaseWriter: ((path: string, value: unknown) => void) | undefined;
+let firebaseWriter: ((path: string, value: unknown, mode: FirebaseWriteMode) => void) | undefined;
 
-function publish(path: string, value: unknown) {
+function publish(path: string, value: unknown, mode: FirebaseWriteMode = 'update') {
   try {
-    firebaseWriter?.(path, value);
+    firebaseWriter?.(path, value, mode);
   } catch {
-    /* Keep local farm running if Firebase sync is unavailable. */
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('farm-firebase-sync-error'));
   }
 }
 
@@ -156,6 +157,7 @@ export function virtualCreateKey(path: string) {
 export async function virtualAdd<T>(path: string, value: T) {
   const id = virtualCreateKey(path);
   setPath(`${path}/${id}`, value);
+  publish(`${path}/${id}`, value, 'set');
   persist();
   emit();
   return id;
@@ -163,24 +165,28 @@ export async function virtualAdd<T>(path: string, value: T) {
 
 export async function virtualSet(path: string, value: any) {
   setPath(path, value);
+  publish(path, value);
   persist();
   emit();
 }
 
 export async function virtualUpdate(path: string, value: Record<string, any>) {
   patchPath(path, value);
+  publish(path, value, 'update');
   persist();
   emit();
 }
 
 export async function virtualRemove(path: string) {
   setPath(path, null);
+  publish(path, null);
   persist();
   emit();
 }
 
 export async function virtualUpdateMultiple(values: Record<string, any>) {
   for (const [path, value] of Object.entries(values)) setPath(path, value);
+  publish('', values, 'update');
   persist();
   emit();
 }
@@ -190,10 +196,14 @@ export function virtualConnected(callback: (connected: boolean) => void) {
   return () => undefined;
 }
 
-export function hydrateVirtualPath(path: string, value: unknown) {
-  if (value !== null && value !== undefined) {
-    if (['system', 'settings', 'manualControl'].includes(path) && typeof value === 'object') Object.assign(state[path] ??= {}, value);
-    else setPath(path, value);
+export function hydrateVirtualPath(path: string, value: unknown, replace = false) {
+  if (value === null || value === undefined) {
+    if (replace) setPath(path, null);
+  } else if (['system', 'settings', 'manualControl'].includes(path) && typeof value === 'object') {
+    if (replace) setPath(path, value);
+    else Object.assign(state[path] ??= {}, value);
+  } else {
+    setPath(path, value);
   }
   persist();
   emit();
@@ -203,7 +213,7 @@ export function getVirtualPath(path: string) {
   return getPath(path);
 }
 
-export function setVirtualFirebaseWriter(writer?: (path: string, value: unknown) => void) {
+export function setVirtualFirebaseWriter(writer?: (path: string, value: unknown, mode: FirebaseWriteMode) => void) {
   firebaseWriter = writer;
 }
 
@@ -218,7 +228,7 @@ export function restockFeedLevel() {
 
 export function syncVirtualFarmToFirebase() {
   for (const path of ['system', 'feedingSchedules', 'rinseSchedules', 'settings', 'notifications', 'logs', 'manualControl']) {
-    publish(`/${path}`, getPath(path));
+    publish(`/${path}`, getPath(path), 'update');
   }
 }
 

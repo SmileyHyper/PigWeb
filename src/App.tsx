@@ -771,13 +771,19 @@ function FirebaseFarmBridge() {
     const seen = new Set<string>();
     let writerReady = false;
     const stop = paths.map(path => subscribeToPath<unknown>(`/${path}`, value => {
-      hydrateVirtualPath(path, value);
-      if (seen.has(path)) return;
+      const isFirstSnapshot = !seen.has(path);
+      if (!isFirstSnapshot || (value !== null && value !== undefined)) {
+        hydrateVirtualPath(path, value, !isFirstSnapshot);
+      }
+      if (!isFirstSnapshot) return;
       seen.add(path);
       if (seen.size !== paths.length || writerReady) return;
       writerReady = true;
-      setVirtualFirebaseWriter((writePath, data) => {
-        void updateAtPath(writePath, data as Record<string, unknown>).catch(() => {
+      setVirtualFirebaseWriter((writePath, data, mode) => {
+        const write = mode === 'set'
+          ? setAtPath(writePath, data)
+          : updateAtPath(writePath, data as Record<string, unknown>);
+        void write.catch(() => {
           window.dispatchEvent(new Event('farm-firebase-sync-error'));
         });
       });

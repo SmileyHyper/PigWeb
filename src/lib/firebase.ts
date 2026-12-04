@@ -1,3 +1,4 @@
+
 import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
