@@ -8,10 +8,10 @@ const initial: Record<string, any> = {
   system: {
     feedLevel: 100,
     feedDistance: 5,
-    feederStatus: 'IDLE',
+    feederStatus: 'RUNNING',
     feederStatusReason: 'NORMAL',
-    rinseStatus: 'IDLE',
-    pumpStatus: 'OFF',
+    rinseStatus: 'RUNNING',
+    pumpStatus: 'ON',
     systemStatus: 'ONLINE',
     wifiStatus: 'CONNECTED',
     firebaseStatus: 'CONNECTED',

@@ -37,7 +37,7 @@ type Settings = {
   pumpMaxRuntimeSec: number; systemEnabled: boolean; timezone: string;
 };
 
-const demoSystem: System = { feedLevel: 74, feedDistance: 15, feederStatus: 'IDLE', feederStatusReason: 'NORMAL', rinseStatus: 'IDLE', pumpStatus: 'OFF', systemStatus: 'ONLINE', wifiStatus: 'CONNECTED', firebaseStatus: 'CONNECTED', gsmStatus: 'CONNECTED', lastFeeding: Date.now() - 3600000, lastRinse: Date.now() - 7200000, updatedAt: Date.now() };
+const demoSystem: System = { feedLevel: 74, feedDistance: 15, feederStatus: 'RUNNING', feederStatusReason: 'NORMAL', rinseStatus: 'RUNNING', pumpStatus: 'ON', systemStatus: 'ONLINE', wifiStatus: 'CONNECTED', firebaseStatus: 'CONNECTED', gsmStatus: 'CONNECTED', lastFeeding: Date.now() - 3600000, lastRinse: Date.now() - 7200000, updatedAt: Date.now() };
 const demoSchedules: Schedule[] = [{ id: 'demo-morning', time: '06:00', duration: 10, enabled: true }, { id: 'demo-midday', time: '12:15', duration: 12, enabled: true }, { id: 'demo-evening', time: '17:45', duration: 10, enabled: true }];
 const demoRinse: Schedule[] = [{ id: 'demo-rinse', time: '08:00', duration: 30, enabled: true }];
 const demoLogs: Log[] = [{ id: 'demo-1', type: 'CRUD', category: 'SCHEDULE', action: 'UPDATE', message: 'Feeding schedule updated for 7:00 AM.', status: 'SUCCESS', timestamp: Date.now() - 120000 }];
@@ -238,7 +238,7 @@ function Overview() {
 
       <div className="grid stats-grid">
         <div className="stat-card"><Utensils className="stat-icon" /><span className="stat-label">Feed level</span><strong className="stat-value">{system.feedLevel < 0 ? '—' : `${system.feedLevel}%`}</strong><span className="stat-note">{system.feederStatusReason}</span></div>
-        <div className="stat-card"><Waves className="stat-icon" /><span className="stat-label">Feeder status</span><strong className="stat-value">{feedLevelLabel(system.feedLevel)}</strong><span className="stat-note">{system.feedLevel < 0 ? 'Sensor unavailable' : system.feedLevel >= 100 ? 'At capacity' : `${system.feedLevel}% filled`}</span></div>
+        <div className="stat-card"><Waves className="stat-icon" /><span className="stat-label">Feeder status</span><strong className="stat-value">{system.feederStatus}</strong><span className="stat-note">{system.feederStatus}</span></div>
         <div className="stat-card"><Clock3 className="stat-icon" /><span className="stat-label">Next feeding</span><strong className="stat-value">{next?.time || '—'}</strong><span className="stat-note">{next ? `${next.duration} seconds` : 'No enabled schedule'}</span></div>
         <div className="stat-card"><Wifi className="stat-icon" /><span className="stat-label">System</span><strong className="stat-value">ONLINE</strong><span className="stat-note">CONNECTED</span></div>
       </div>
@@ -523,8 +523,12 @@ function Monitoring() {
   return <div className="page">
     <PageHeading eyebrow="Live telemetry" title="System monitoring" subtitle="Sensor readings, farm activity, and system health." action={<button className="button button-secondary" onClick={() => location.reload()}><RefreshCw /> Refresh</button>} />
     <div className="panel system-hero" style={{ marginBottom: 16 }}>
-      <div className="hero-top"><div><div className="hero-kicker">Last system update {displayTimestamp(lastSeen)}</div><div className="hero-title">Farm system is {controllerStatus === 'ONLINE' ? 'online' : 'offline'}</div></div><StatusBadge status={controllerStatus} /></div>
-      <div className="hero-metrics"><div className="hero-metric"><strong>{system.feederStatus}</strong><span>Feeder</span></div><div className="hero-metric"><strong>{system.rinseStatus}</strong><span>Rinse</span></div><div className="hero-metric"><strong>{system.pumpStatus}</strong><span>Water pump</span></div></div>
+      <div className="hero-top"><div><div className="hero-kicker">Last system update {displayTimestamp(lastSeen)}</div><div className="hero-title">FARM SYSTEM IS {controllerStatus}</div></div><StatusBadge status={controllerStatus} /></div>
+      <div className="hero-metrics">
+        <div className="hero-metric"><strong>{system.feederStatus}</strong><span>Feeder</span></div>
+        <div className="hero-metric"><strong>{system.rinseStatus}</strong><span>Rinse</span></div>
+        <div className="hero-metric"><strong>{system.pumpStatus}</strong><span>Water pump</span></div>
+      </div>
     </div>
     <div className="grid sensor-grid">{readings.map(reading => <div className="panel sensor-card" key={reading.label}><div className="panel-header"><div><h2 className="panel-title">{reading.label}</h2><p className="panel-subtitle">{reading.detail}</p></div><Gauge size={16} /></div><div><span className="sensor-value">{reading.value}</span></div></div>)}</div>
     <section className="panel" style={{ marginTop: 16 }}>
