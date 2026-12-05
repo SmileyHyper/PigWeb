@@ -117,7 +117,7 @@ function feedLevelLabel(level: number) {
   if (level <= 0) return 'Empty';
   if (level <= 20) return 'Very Low';
   if (level <= 50) return 'Low';
-  if (level <= 79) return 'Good';
+  if (level < 100) return 'Good';
   return 'Full';
 }
 function nextEnabledFeeding(schedules: Schedule[], now = new Date()) {
@@ -489,7 +489,10 @@ function Manual() {
   const operate = async (key: 'feed' | 'rinse', label: string) => {
     setBusy(key);
     try {
-      startVirtualOperation(key);
+      if (!startVirtualOperation(key)) {
+        setToast('Another farm operation is already running.');
+        return;
+      }
       setToast(`${label} started.`);
     } catch {
       setToast('Could not start this operation. Please try again.');
@@ -500,8 +503,14 @@ function Manual() {
 
 function Monitoring() {
   const [clock, setClock] = useState(Date.now());
+  const [firebaseConnected, setFirebaseConnected] = useState<boolean | null>(firebaseConfigured ? null : true);
   useEffect(() => { const timer = window.setInterval(() => setClock(Date.now()), 10000); return () => window.clearInterval(timer); }, []);
+  useEffect(() => subscribeToConnection(setFirebaseConnected), []);
   const system = useFirebaseValue<System>('/system', demoSystem);
+  const feedingSchedules = useFirebaseCollection<Schedule>('/feedingSchedules', demoSchedules);
+  const rinseSchedules = useFirebaseCollection<Schedule>('/rinseSchedules', demoRinse);
+  const nextFeeding = nextEnabledFeeding(feedingSchedules, new Date(clock));
+  const nextRinse = nextEnabledFeeding(rinseSchedules, new Date(clock));
   const readings = [
     { label: 'Feed level', value: system.feedLevel < 0 ? 'Sensor error' : `${system.feedLevel}%`, detail: system.feedLevel < 0 ? 'Ultrasonic reading unavailable' : feedLevelLabel(system.feedLevel) },
     { label: 'Feed distance', value: system.feedDistance < 0 ? '—' : `${system.feedDistance} cm`, detail: 'Raw ultrasonic sensor reading' },
@@ -510,14 +519,33 @@ function Monitoring() {
   ];
   const lastSeen = system.lastSeen || system.updatedAt;
   const controllerStatus = system.lastSeen ? (clock - system.lastSeen < 30000 ? 'ONLINE' : 'OFFLINE') : system.systemStatus;
+  const firebaseStatus = !firebaseConfigured ? 'VIRTUAL MODE' : firebaseConnected === null ? 'CHECKING' : firebaseConnected ? 'CONNECTED' : 'DISCONNECTED';
   return <div className="page">
     <PageHeading eyebrow="Live telemetry" title="System monitoring" subtitle="Sensor readings, farm activity, and system health." action={<button className="button button-secondary" onClick={() => location.reload()}><RefreshCw /> Refresh</button>} />
     <div className="panel system-hero" style={{ marginBottom: 16 }}>
-      <div className="hero-top"><div><div className="hero-kicker">Last system update {displayTimestamp(lastSeen)}</div><div className="hero-title">Farm system is online</div></div><StatusBadge status={controllerStatus} /></div>
+      <div className="hero-top"><div><div className="hero-kicker">Last system update {displayTimestamp(lastSeen)}</div><div className="hero-title">Farm system is {controllerStatus === 'ONLINE' ? 'online' : 'offline'}</div></div><StatusBadge status={controllerStatus} /></div>
       <div className="hero-metrics"><div className="hero-metric"><strong>{system.feederStatus}</strong><span>Feeder</span></div><div className="hero-metric"><strong>{system.rinseStatus}</strong><span>Rinse</span></div><div className="hero-metric"><strong>{system.pumpStatus}</strong><span>Water pump</span></div></div>
     </div>
     <div className="grid sensor-grid">{readings.map(reading => <div className="panel sensor-card" key={reading.label}><div className="panel-header"><div><h2 className="panel-title">{reading.label}</h2><p className="panel-subtitle">{reading.detail}</p></div><Gauge size={16} /></div><div><span className="sensor-value">{reading.value}</span></div></div>)}</div>
-    <section className="panel" style={{ marginTop: 16 }}><div className="panel-header"><div><h2 className="panel-title">Routine status</h2><p className="panel-subtitle">Current farm operating configuration.</p></div></div><div className="hero-metrics"><div className="hero-metric"><strong>{system.systemStatus}</strong><span>System</span></div><div className="hero-metric"><strong>{system.feederStatus}</strong><span>Feeder</span></div><div className="hero-metric"><strong>{system.rinseStatus}</strong><span>Rinse cycle</span></div><div className="hero-metric"><strong>{system.pumpStatus}</strong><span>Water pump</span></div></div></section>
+    <section className="panel" style={{ marginTop: 16 }}>
+      <div className="panel-header"><div><h2 className="panel-title">Routine status</h2><p className="panel-subtitle">Live schedules from Firebase and current farm operation.</p></div><StatusBadge status={firebaseStatus} /></div>
+      <div className="hero-metrics">
+        <div className="hero-metric"><strong>{controllerStatus}</strong><span>Controller heartbeat</span></div>
+        <div className="hero-metric"><strong>{system.feederStatus}</strong><span>Feeder</span></div>
+        <div className="hero-metric"><strong>{system.rinseStatus}</strong><span>Rinse cycle</span></div>
+        <div className="hero-metric"><strong>{system.pumpStatus}</strong><span>Water pump</span></div>
+      </div>
+      <div className="hero-metrics" style={{ marginTop: 18 }}>
+        <div className="hero-metric">
+          <strong>{nextFeeding?.time || '—'}</strong>
+          <span><Link href="/feeding">Next feeding · {feedingSchedules.filter(schedule => schedule.enabled).length} enabled</Link></span>
+        </div>
+        <div className="hero-metric">
+          <strong>{nextRinse?.time || '—'}</strong>
+          <span><Link href="/rinse">Next rinse · {rinseSchedules.filter(schedule => schedule.enabled).length} enabled</Link></span>
+        </div>
+      </div>
+    </section>
   </div>;
 }
 

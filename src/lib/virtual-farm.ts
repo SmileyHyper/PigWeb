@@ -58,14 +58,13 @@ function readStore(): Record<string, any> {
 }
 
 let state = readStore();
-// Ensure feed level is restocked to 100%
-state.system.feedLevel = 100;
-state.system.feedDistance = 5;
 persist();
 
 const listeners = new Set<{ path: string; callback: Listener; collection: boolean; limit?: number }>();
 let busy = false;
-let lastTriggeredMinute = '';
+let triggeredSchedulesDate = '';
+let lastCheckedScheduleMinute = -1;
+const triggeredSchedules = new Set<string>();
 let firebaseWriter: ((path: string, value: unknown, mode: FirebaseWriteMode) => void) | undefined;
 
 function publish(path: string, value: unknown, mode: FirebaseWriteMode = 'update') {
@@ -165,7 +164,7 @@ export async function virtualAdd<T>(path: string, value: T) {
 
 export async function virtualSet(path: string, value: any) {
   setPath(path, value);
-  publish(path, value);
+  publish(path, value, 'set');
   persist();
   emit();
 }
@@ -179,7 +178,7 @@ export async function virtualUpdate(path: string, value: Record<string, any>) {
 
 export async function virtualRemove(path: string) {
   setPath(path, null);
-  publish(path, null);
+  publish(path, null, 'set');
   persist();
   emit();
 }
@@ -196,15 +195,12 @@ export function virtualConnected(callback: (connected: boolean) => void) {
   return () => undefined;
 }
 
-export function hydrateVirtualPath(path: string, value: unknown, replace = false) {
+export function hydrateVirtualPath(path: string, value: unknown, replaceEmpty = false) {
   if (value === null || value === undefined) {
-    if (replace) setPath(path, null);
+    if (replaceEmpty) setPath(path, null);
   } else if (['system', 'settings', 'manualControl'].includes(path) && typeof value === 'object') {
-    if (replace) setPath(path, value);
-    else Object.assign(state[path] ??= {}, value);
-  } else {
-    setPath(path, value);
-  }
+    Object.assign(state[path] ??= {}, value);
+  } else setPath(path, value);
   persist();
   emit();
 }
@@ -233,23 +229,30 @@ export function syncVirtualFarmToFirebase() {
 }
 
 export function startVirtualOperation(key: 'feed' | 'rinse') {
+  return beginOperation(key, 4.5, true);
+}
+
+function beginOperation(key: 'feed' | 'rinse', durationSeconds: number, manual: boolean) {
   if (busy) return false;
   busy = true;
   state.manualControl[key] = true;
   const isFeed = key === 'feed';
   state.system[isFeed ? 'feederStatus' : 'rinseStatus'] = 'RUNNING';
   if (!isFeed) state.system.pumpStatus = 'ON';
+  else consumeFeed();
   log(
-    isFeed ? 'Manual feeding started' : 'Manual rinse started',
-    `${isFeed ? 'Feeder' : 'Rinse pump'} started by a manual control request.`,
-    'Manual Control',
-    'SUCCESS'
+    manual ? (isFeed ? 'Manual feeding started' : 'Manual rinse started') : (isFeed ? 'Feeding started' : 'Rinse started'),
+    manual
+      ? `${isFeed ? 'Feeder' : 'Rinse pump'} started by a manual control request.`
+      : `Scheduled ${isFeed ? 'feeding' : 'rinse'} cycle started.`,
+    manual ? 'Manual Control' : (isFeed ? 'Feeding' : 'Rinse System'),
+    manual ? 'SUCCESS' : 'INFO'
   );
   publish('/manualControl', state.manualControl);
   publish('/system', state.system);
   persist();
   emit();
-  window.setTimeout(() => finishOperation(key), 4500);
+  window.setTimeout(() => finishOperation(key), Math.max(1, durationSeconds) * 1000);
   return true;
 }
 
@@ -257,11 +260,8 @@ function finishOperation(key: 'feed' | 'rinse') {
   const isFeed = key === 'feed';
   state.manualControl[key] = false;
   state.system[isFeed ? 'feederStatus' : 'rinseStatus'] = 'IDLE';
-  if (isFeed) {
-    state.system.feedLevel = Math.max(0, state.system.feedLevel - 2);
-    state.system.feedDistance = Math.round(5 + (100 - state.system.feedLevel) * 0.38);
-    state.system.lastFeeding = Date.now();
-  } else {
+  if (isFeed) state.system.lastFeeding = Date.now();
+  else {
     state.system.pumpStatus = 'OFF';
     state.system.lastRinse = Date.now();
   }
@@ -279,54 +279,79 @@ function finishOperation(key: 'feed' | 'rinse') {
   emit();
 }
 
-// Check scheduled routines every second according to exact schedule time
+function consumeFeed() {
+  const currentLevel = Number(state.system.feedLevel);
+  if (!Number.isFinite(currentLevel) || currentLevel < 0) return;
+
+  state.system.feedLevel = Math.max(0, currentLevel - 2 - Math.floor(Math.random() * 2));
+  const fullDistance = Number(state.settings.fullDistanceCm ?? 5);
+  const emptyDistance = Number(state.settings.emptyDistanceCm ?? 45);
+  state.system.feedDistance = Math.round(
+    fullDistance + ((100 - state.system.feedLevel) / 100) * (emptyDistance - fullDistance),
+  );
+  state.system.feederStatusReason = state.system.feedLevel <= Number(state.settings.lowFeedThreshold ?? 20)
+    ? 'LOW'
+    : state.system.feedLevel >= 100
+      ? 'FULL'
+      : 'NORMAL';
+}
+
+function scheduleMinute(time: unknown) {
+  if (typeof time !== 'string') return -1;
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : -1;
+}
+
+// Check scheduled routines every second and run each enabled schedule once per day.
 if (typeof window !== 'undefined') {
   window.setInterval(() => {
-    if (!state.settings.systemEnabled || busy) return;
-
-    const now = new Date();
-    const currentTime = now.toLocaleTimeString('en-GB', {
+    const now = Date.now();
+    const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Manila',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
+    }).formatToParts(now);
+    const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value ?? '';
+    const currentDate = `${part('year')}-${part('month')}-${part('day')}`;
+    const currentMinute = Number(part('hour')) * 60 + Number(part('minute'));
+
+    if (triggeredSchedulesDate !== currentDate) {
+      triggeredSchedulesDate = currentDate;
+      triggeredSchedules.clear();
+      lastCheckedScheduleMinute = currentMinute - 1;
+    }
+
+    state.system.updatedAt = state.system.lastSeen = now;
+    if (!state.settings.systemEnabled) {
+      lastCheckedScheduleMinute = currentMinute;
+      return;
+    }
+    if (busy) return;
+
+    const scheduledOperations: Array<{ key: 'feed' | 'rinse'; id: string; schedule: Row }> = [
+      ...Object.entries(state.feedingSchedules || {}).map(([id, schedule]) => ({ key: 'feed' as const, id, schedule: schedule as Row })),
+      ...Object.entries(state.rinseSchedules || {}).map(([id, schedule]) => ({ key: 'rinse' as const, id, schedule: schedule as Row })),
+    ];
+    const due = scheduledOperations.find(({ key, id, schedule }) => {
+      const scheduledMinute = scheduleMinute(schedule.time);
+      return schedule.enabled
+        && scheduledMinute > lastCheckedScheduleMinute
+        && scheduledMinute <= currentMinute
+        && !triggeredSchedules.has(`${key}:${id}`);
     });
 
-    state.system.updatedAt = state.system.lastSeen = Date.now();
-
-    // Trigger feeding or rinse ONLY when schedule time matches exact current time (HH:MM)
-    if (currentTime !== lastTriggeredMinute) {
-      const feedSchedules = Object.values(state.feedingSchedules || {}) as Row[];
-      const rinseSchedules = Object.values(state.rinseSchedules || {}) as Row[];
-
-      const activeFeeding = feedSchedules.find((s) => s.enabled && s.time === currentTime);
-      const activeRinse = rinseSchedules.find((s) => s.enabled && s.time === currentTime);
-
-      if (activeFeeding && state.system.feederStatus === 'IDLE') {
-        lastTriggeredMinute = currentTime;
-        busy = true;
-        state.system.feederStatus = 'RUNNING';
-        log('Feeding started', `Scheduled feeding cycle started for time ${currentTime}.`, 'Feeding', 'INFO');
-        publish('/system', state.system);
-        persist();
-        emit();
-        window.setTimeout(() => finishOperation('feed'), (activeFeeding.duration || 10) * 1000);
-        return;
-      }
-
-      if (activeRinse && state.system.rinseStatus === 'IDLE') {
-        lastTriggeredMinute = currentTime;
-        busy = true;
-        state.system.rinseStatus = 'RUNNING';
-        state.system.pumpStatus = 'ON';
-        log('Rinse started', `Scheduled rinse cycle started for time ${currentTime}.`, 'Rinse System', 'INFO');
-        publish('/system', state.system);
-        persist();
-        emit();
-        window.setTimeout(() => finishOperation('rinse'), (activeRinse.duration || 30) * 1000);
+    if (due) {
+      const started = beginOperation(due.key, Number(due.schedule.duration) || (due.key === 'feed' ? 10 : 30), false);
+      if (started) {
+        triggeredSchedules.add(`${due.key}:${due.id}`);
         return;
       }
     }
+    lastCheckedScheduleMinute = currentMinute;
 
     if (
       state.system.feedLevel <= state.settings.lowFeedThreshold &&
