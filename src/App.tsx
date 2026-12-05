@@ -238,7 +238,7 @@ function Overview() {
 
       <div className="grid stats-grid">
         <div className="stat-card"><Utensils className="stat-icon" /><span className="stat-label">Feed level</span><strong className="stat-value">{system.feedLevel < 0 ? '—' : `${system.feedLevel}%`}</strong><span className="stat-note">{system.feederStatusReason}</span></div>
-        <div className="stat-card"><Waves className="stat-icon" /><span className="stat-label">Feeder status</span><strong className="stat-value">{feedLevelLabel(system.feedLevel)}</strong><span className="stat-note">{system.feederStatus.charAt(0) + system.feederStatus.slice(1).toLowerCase()}</span></div>
+        <div className="stat-card"><Waves className="stat-icon" /><span className="stat-label">Feeder status</span><strong className="stat-value">{feedLevelLabel(system.feedLevel)}</strong><span className="stat-note">{system.feedLevel < 0 ? 'Sensor unavailable' : system.feedLevel >= 100 ? 'At capacity' : `${system.feedLevel}% filled`}</span></div>
         <div className="stat-card"><Clock3 className="stat-icon" /><span className="stat-label">Next feeding</span><strong className="stat-value">{next?.time || '—'}</strong><span className="stat-note">{next ? `${next.duration} seconds` : 'No enabled schedule'}</span></div>
         <div className="stat-card"><Wifi className="stat-icon" /><span className="stat-label">System</span><strong className="stat-value">ONLINE</strong><span className="stat-note">CONNECTED</span></div>
       </div>
