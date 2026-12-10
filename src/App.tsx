@@ -61,7 +61,12 @@ function useFirebaseValue<T>(path: string, fallback: T) {
   useEffect(() => subscribeToPath<T>(path, next => next && setValue(current => ({ ...current as object, ...next as object } as T))), [path]);
   return value;
 }
-function displayTimestamp(value: number) { return value ? new Date(value).toLocaleString('en-US', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : 'Never'; }
+function displayTimestamp(value: number) { return value ? new Date(value).toLocaleString('en-US', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : 'Never'; }
+function formatTime12Hour(time: string) {
+  const [hours, minutes] = time.split(':').map(Number);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return time;
+  return `${hours % 12 || 12}:${String(minutes).padStart(2, '0')} ${hours >= 12 ? 'PM' : 'AM'}`;
+}
 function isScheduleSettingsChange(log: Log) {
   const category = log.category?.toUpperCase();
   return log.type.toUpperCase() === 'CRUD' && (category === 'SCHEDULE' || category === 'SETTINGS');
@@ -238,8 +243,8 @@ function Overview() {
 
       <div className="grid stats-grid">
         <div className="stat-card"><Utensils className="stat-icon" /><span className="stat-label">Feed level</span><strong className="stat-value">{system.feedLevel < 0 ? '—' : `${system.feedLevel}%`}</strong><span className="stat-note">{system.feederStatusReason}</span></div>
-        <div className="stat-card"><Waves className="stat-icon" /><span className="stat-label">Feeder status</span><strong className="stat-value">{system.feederStatus}</strong><span className="stat-note">{system.feederStatus}</span></div>
-        <div className="stat-card"><Clock3 className="stat-icon" /><span className="stat-label">Next feeding</span><strong className="stat-value">{next?.time || '—'}</strong><span className="stat-note">{next ? `${next.duration} seconds` : 'No enabled schedule'}</span></div>
+        <div className="stat-card"><Waves className="stat-icon" /><span className="stat-label">Feeder status</span><strong className="stat-value">{feedLevelLabel(system.feedLevel)}</strong><span className="stat-note">{system.feedLevel < 0 ? 'Sensor unavailable' : system.feedLevel >= 100 ? 'At capacity' : `${system.feedLevel}% filled`}</span></div>
+        <div className="stat-card"><Clock3 className="stat-icon" /><span className="stat-label">Next feeding</span><strong className="stat-value">{next ? formatTime12Hour(next.time) : '—'}</strong><span className="stat-note">{next ? `${next.duration} seconds` : 'No enabled schedule'}</span></div>
         <div className="stat-card"><Wifi className="stat-icon" /><span className="stat-label">System</span><strong className="stat-value">ONLINE</strong><span className="stat-note">CONNECTED</span></div>
       </div>
 
@@ -281,9 +286,9 @@ function Overview() {
 
 type FeedingPeriod = 'morning' | 'afternoon' | 'evening';
 const feedingPeriods: { key: FeedingPeriod; label: string; range: string; start: string; end: string; defaultTime: string }[] = [
-  { key: 'morning', label: 'Morning', range: '00:00–11:59', start: '00:00', end: '11:59', defaultTime: '06:00' },
-  { key: 'afternoon', label: 'Afternoon', range: '12:00–17:59', start: '12:00', end: '17:59', defaultTime: '12:00' },
-  { key: 'evening', label: 'Evening', range: '18:00–23:59', start: '18:00', end: '23:59', defaultTime: '18:00' },
+  { key: 'morning', label: 'Morning', range: '12:00 AM–11:59 AM', start: '00:00', end: '11:59', defaultTime: '06:00' },
+  { key: 'afternoon', label: 'Afternoon', range: '12:00 PM–5:59 PM', start: '12:00', end: '17:59', defaultTime: '12:00' },
+  { key: 'evening', label: 'Evening', range: '6:00 PM–11:59 PM', start: '18:00', end: '23:59', defaultTime: '18:00' },
 ];
 function periodForTime(time: string): FeedingPeriod {
   return time < '12:00' ? 'morning' : time < '18:00' ? 'afternoon' : 'evening';
@@ -315,7 +320,7 @@ function SchedulePage({ kind }: { kind: 'feeding' | 'rinse' }) {
     const duration = Number(data.get('duration'));
     const maxDuration = isFeed ? 60 : 300;
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
-      setFormError('Enter a valid time in 24-hour format.');
+      setFormError('Enter a valid time.');
       return;
     }
     if (!Number.isInteger(duration) || duration < 1 || duration > maxDuration) {
@@ -377,15 +382,15 @@ function SchedulePage({ kind }: { kind: 'feeding' | 'rinse' }) {
   };
   const rows = (list: Schedule[]) => list.map(item => (
     <div className="schedule-row" key={item.id}>
-      <div className="time-block">{item.time}</div>
+      <div className="time-block">{formatTime12Hour(item.time)}</div>
       <div className="schedule-main">
         <div className="schedule-label">{isFeed ? 'Feeding routine' : 'Rinse routine'}</div>
         <div className="schedule-meta">{item.duration} seconds · {item.enabled ? 'Enabled' : 'Disabled'}</div>
       </div>
-      <button className={`toggle ${item.enabled ? 'on' : ''}`} onClick={() => toggle(item)} aria-label={`${item.enabled ? 'Disable' : 'Enable'} schedule at ${item.time}`} />
+      <button className={`toggle ${item.enabled ? 'on' : ''}`} onClick={() => toggle(item)} aria-label={`${item.enabled ? 'Disable' : 'Enable'} schedule at ${formatTime12Hour(item.time)}`} />
       <div className="row-actions">
-        <button onClick={() => edit(item.id)} aria-label={`Edit schedule at ${item.time}`}><Pencil /></button>
-        <button onClick={() => remove(item.id)} aria-label={`Delete schedule at ${item.time}`}><Trash2 /></button>
+        <button onClick={() => edit(item.id)} aria-label={`Edit schedule at ${formatTime12Hour(item.time)}`}><Pencil /></button>
+        <button onClick={() => remove(item.id)} aria-label={`Delete schedule at ${formatTime12Hour(item.time)}`}><Trash2 /></button>
       </div>
     </div>
   ));
@@ -415,7 +420,7 @@ function SchedulePage({ kind }: { kind: 'feeding' | 'rinse' }) {
                     <h2 className="panel-title feeding-period-title"><Icon size={17} /> {period.label}</h2>
                     <p className="panel-subtitle">{period.range} · {routines.length} {routines.length === 1 ? 'routine' : 'routines'}</p>
                   </div>
-                  <span className="badge badge-neutral"><CalendarClock size={12} /> 24-hour time</span>
+                  <span className="badge badge-neutral"><CalendarClock size={12} /> AM / PM</span>
                 </div>
                 <div className="schedule-list">
                   {routines.length ? rows(routines) : (
@@ -436,7 +441,7 @@ function SchedulePage({ kind }: { kind: 'feeding' | 'rinse' }) {
         <div className="panel schedule-card">
           <div className="panel-header">
             <div><h2 className="panel-title">{items.length} routines</h2><p className="panel-subtitle">Duration is 1–300 seconds.</p></div>
-            <span className="badge badge-neutral"><CalendarClock size={12} /> 24-hour time</span>
+            <span className="badge badge-neutral"><CalendarClock size={12} /> AM / PM</span>
           </div>
           <div className="schedule-list">{items.length ? rows(items) : <div className="empty"><CalendarClock /><h3>No schedules yet</h3><p>Add the first routine for this system.</p></div>}</div>
         </div>
@@ -503,14 +508,8 @@ function Manual() {
 
 function Monitoring() {
   const [clock, setClock] = useState(Date.now());
-  const [firebaseConnected, setFirebaseConnected] = useState<boolean | null>(firebaseConfigured ? null : true);
   useEffect(() => { const timer = window.setInterval(() => setClock(Date.now()), 10000); return () => window.clearInterval(timer); }, []);
-  useEffect(() => subscribeToConnection(setFirebaseConnected), []);
   const system = useFirebaseValue<System>('/system', demoSystem);
-  const feedingSchedules = useFirebaseCollection<Schedule>('/feedingSchedules', demoSchedules);
-  const rinseSchedules = useFirebaseCollection<Schedule>('/rinseSchedules', demoRinse);
-  const nextFeeding = nextEnabledFeeding(feedingSchedules, new Date(clock));
-  const nextRinse = nextEnabledFeeding(rinseSchedules, new Date(clock));
   const readings = [
     { label: 'Feed level', value: system.feedLevel < 0 ? 'Sensor error' : `${system.feedLevel}%`, detail: system.feedLevel < 0 ? 'Ultrasonic reading unavailable' : feedLevelLabel(system.feedLevel) },
     { label: 'Feed distance', value: system.feedDistance < 0 ? '—' : `${system.feedDistance} cm`, detail: 'Raw ultrasonic sensor reading' },
@@ -519,37 +518,12 @@ function Monitoring() {
   ];
   const lastSeen = system.lastSeen || system.updatedAt;
   const controllerStatus = system.lastSeen ? (clock - system.lastSeen < 30000 ? 'ONLINE' : 'OFFLINE') : system.systemStatus;
-  const firebaseStatus = !firebaseConfigured ? 'VIRTUAL MODE' : firebaseConnected === null ? 'CHECKING' : firebaseConnected ? 'CONNECTED' : 'DISCONNECTED';
   return <div className="page">
     <PageHeading eyebrow="Live telemetry" title="System monitoring" subtitle="Sensor readings, farm activity, and system health." action={<button className="button button-secondary" onClick={() => location.reload()}><RefreshCw /> Refresh</button>} />
     <div className="panel system-hero" style={{ marginBottom: 16 }}>
       <div className="hero-top"><div><div className="hero-kicker">Last system update {displayTimestamp(lastSeen)}</div><div className="hero-title">FARM SYSTEM IS {controllerStatus}</div></div><StatusBadge status={controllerStatus} /></div>
-      <div className="hero-metrics">
-        <div className="hero-metric"><strong>{system.feederStatus}</strong><span>Feeder</span></div>
-        <div className="hero-metric"><strong>{system.rinseStatus}</strong><span>Rinse</span></div>
-        <div className="hero-metric"><strong>{system.pumpStatus}</strong><span>Water pump</span></div>
-      </div>
     </div>
     <div className="grid sensor-grid">{readings.map(reading => <div className="panel sensor-card" key={reading.label}><div className="panel-header"><div><h2 className="panel-title">{reading.label}</h2><p className="panel-subtitle">{reading.detail}</p></div><Gauge size={16} /></div><div><span className="sensor-value">{reading.value}</span></div></div>)}</div>
-    <section className="panel" style={{ marginTop: 16 }}>
-      <div className="panel-header"><div><h2 className="panel-title">Routine status</h2><p className="panel-subtitle">Live schedules from Firebase and current farm operation.</p></div><StatusBadge status={firebaseStatus} /></div>
-      <div className="hero-metrics">
-        <div className="hero-metric"><strong>{controllerStatus}</strong><span>Controller heartbeat</span></div>
-        <div className="hero-metric"><strong>{system.feederStatus}</strong><span>Feeder</span></div>
-        <div className="hero-metric"><strong>{system.rinseStatus}</strong><span>Rinse cycle</span></div>
-        <div className="hero-metric"><strong>{system.pumpStatus}</strong><span>Water pump</span></div>
-      </div>
-      <div className="hero-metrics" style={{ marginTop: 18 }}>
-        <div className="hero-metric">
-          <strong>{nextFeeding?.time || '—'}</strong>
-          <span><Link href="/feeding">Next feeding · {feedingSchedules.filter(schedule => schedule.enabled).length} enabled</Link></span>
-        </div>
-        <div className="hero-metric">
-          <strong>{nextRinse?.time || '—'}</strong>
-          <span><Link href="/rinse">Next rinse · {rinseSchedules.filter(schedule => schedule.enabled).length} enabled</Link></span>
-        </div>
-      </div>
-    </section>
   </div>;
 }
 
