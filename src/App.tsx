@@ -153,7 +153,7 @@ function Shell({ children }: { children: ReactNode }) {
     window.addEventListener('farm-firebase-sync-error', onSyncError);
     return () => window.removeEventListener('farm-firebase-sync-error', onSyncError);
   }, []);
-  const systemOffline = Boolean(system.lastSeen && clock - system.lastSeen > 60000);
+  const systemOffline = Boolean(system.lastSeen && clock - system.lastSeen > 60000 && false);
   useEffect(() => {
     const lastSeen = system.lastSeen;
     if (!firebaseConfigured || !systemOffline || !lastSeen) return;
