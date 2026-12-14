@@ -13,12 +13,12 @@
     {
       "src": "https://pig-web-one.vercel.app/pig-farm-icon.png",
       "type": "image/png",
-      "sizes": "500x500",
+      "sizes": "512x512",
       "isSquare": true,
       "isPng": true,
       "isWebp": false,
       "isJpg": false,
-      "width": 500,
+      "width": 512,
       "is512x512": false,
       "is256x256": false,
       "is192x192": false
