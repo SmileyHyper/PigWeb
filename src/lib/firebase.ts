@@ -7,6 +7,9 @@ import {
   signInWithEmailAndPassword,
   signOut,
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  sendEmailVerification,
+  signInWithPopup,
   type Auth,
   type User,
 } from 'firebase/auth';
@@ -78,12 +81,29 @@ export function subscribeToAuth(callback: (user: User | null) => void) {
 
 export function signIn(email: string, password: string) {
   if (!auth) throw new Error('Firebase Authentication is not configured.');
-  return signInWithEmailAndPassword(auth, email, password);
+  return signInWithEmailAndPassword(auth, email, password).then(async (credential) => {
+    if (!credential.user.emailVerified) {
+      await signOut(auth);
+      throw new Error('Please verify your email address using the link we sent before signing in.');
+    }
+    return credential;
+  });
 }
 
-export function signUp(email: string, password: string) {
+export async function signUp(email: string, password: string) {
   if (!auth) throw new Error('Firebase Authentication is not configured.');
-  return createUserWithEmailAndPassword(auth, email, password);
+  const credential = await createUserWithEmailAndPassword(auth, email, password);
+  try {
+    await sendEmailVerification(credential.user);
+  } finally {
+    await signOut(auth);
+  }
+  return credential;
+}
+
+export function signInWithGoogle() {
+  if (!auth) throw new Error('Firebase Authentication is not configured.');
+  return signInWithPopup(auth, new GoogleAuthProvider());
 }
 
 export async function resetPassword(email: string) {

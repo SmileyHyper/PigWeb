@@ -11,9 +11,10 @@ import {
   Utensils, Waves, Wifi, X,
 } from 'lucide-react';
 import { Link, Route, Router as WouterRouter, Switch, useLocation } from 'wouter';
+import { FcGoogle } from 'react-icons/fc';
 import {
   addWithServerTimestamp, firebaseAuth, firebaseAuthConfigured, firebaseConfigured, initializeDatabase, removeAtPath, signIn,
-  signUp, readCollection, resetPassword, setAtPath, signOutUser, subscribeToAuth, subscribeToCollection,
+  signInWithGoogle, signUp, readCollection, resetPassword, setAtPath, signOutUser, subscribeToAuth, subscribeToCollection,
   subscribeToConnection, subscribeToPath, updateAtPath,
 } from '@/lib/firebase';
 import {
@@ -129,6 +130,25 @@ function nextEnabledFeeding(schedules: Schedule[], now = new Date()) {
   const currentTime = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit', hour12: false });
   const enabled = schedules.filter(schedule => schedule.enabled).sort((a, b) => a.time.localeCompare(b.time));
   return enabled.find(schedule => schedule.time >= currentTime) ?? enabled[0];
+}
+function googleSignInError(cause: unknown) {
+  const code = cause && typeof cause === 'object' && 'code' in cause && typeof cause.code === 'string'
+    ? cause.code
+    : '';
+  if (code === 'auth/unauthorized-domain') {
+    return `Google sign-in is blocked for ${window.location.hostname}. Add this host in Firebase Console > Authentication > Settings > Authorized domains.`;
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Google sign-in is disabled. Enable the Google provider in Firebase Console > Authentication > Sign-in method.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Your browser blocked the Google sign-in popup. Allow popups for this site and try again.';
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return 'The Google sign-in window closed before authentication finished. If it closes immediately, check Firebase Google provider and authorized-domain settings.';
+  }
+  if (code) return `Google sign-in failed (${code}). Check Firebase Authentication settings and try again.`;
+  return 'Google sign-in failed. Please try again or use your verified email address.';
 }
 
 function Shell({ children }: { children: ReactNode }) {
@@ -653,11 +673,31 @@ function Login() {
     setBusy(true);
     setError('');
     try {
-      if (firebaseAuthConfigured) await signIn(email, password);
-      else localStorage.setItem('sfd-auth', 'signedIn');
+      if (!firebaseAuthConfigured) throw new Error('Authentication is not configured. Please contact your administrator.');
+      await signIn(email, password);
       setLocation('/');
-    } catch {
-      setError('We could not sign you in. Check your details or Firebase permissions.');
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message.startsWith('Please verify')
+        ? cause.message
+        : cause instanceof Error && cause.message.startsWith('Authentication is not configured')
+          ? cause.message
+          : 'We could not sign you in. Check your details or Firebase permissions.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const continueWithGoogle = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      if (!firebaseAuthConfigured) throw new Error('Authentication is not configured. Please contact your administrator.');
+      await signInWithGoogle();
+      setLocation('/');
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message.startsWith('Authentication is not configured')
+        ? cause.message
+        : googleSignInError(cause));
     } finally {
       setBusy(false);
     }
@@ -673,18 +713,16 @@ function Login() {
     setError('');
     setSentNotice(false);
     try {
-      if (firebaseAuthConfigured && firebaseAuth) {
-        await resetPassword(forgotEmail);
-      } else {
-        // Demo mode: pretend the reset email was sent.
-        await new Promise(resolve => setTimeout(resolve, 600));
-      }
+      if (!firebaseAuthConfigured || !firebaseAuth) throw new Error('Authentication is not configured. Please contact your administrator.');
+      await resetPassword(forgotEmail);
       setSentNotice(true);
       setSentToEmail(forgotEmail);
       setForgotPasswordMode(false);
       setForgotEmail('');
-    } catch {
-      setError('Could not send reset email. Check the email address or Firebase permissions.');
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message.startsWith('Authentication is not configured')
+        ? cause.message
+        : 'Could not send reset email. Check the email address or Firebase permissions.');
     } finally {
       setBusy(false);
     }
@@ -735,7 +773,12 @@ function Login() {
           </div>
           {!forgotPasswordMode && (
             <div className="field password-field">
-              <label htmlFor="login-password">Password</label>
+              <div className="password-label-row">
+                <label htmlFor="login-password">Password</label>
+                <button type="button" className="login-forgot" onClick={toggleForgotPassword}>
+                  Forgot password?
+                </button>
+              </div>
               <div className="password-input-wrapper">
                 <input
                   id="login-password"
@@ -759,19 +802,18 @@ function Login() {
           <button className="button button-primary" style={{ width: '100%', marginTop: 22 }} disabled={busy}>
             {forgotPasswordMode
               ? (busy ? 'Sending reset link…' : 'Send reset link')
-              : (busy ? 'Checking credentials…' : 'Sign in securely')}
+              : (busy ? 'Checking credentials…' : 'Sign in')}
           </button>
           {!forgotPasswordMode && (
-            <div className="login-links">
+            <>
               <p className="login-switch">
                 Don't have an account? <Link href="/signup">Sign up</Link>
               </p>
-              <p className="login-forgot-wrap">
-                <button type="button" className="login-forgot" onClick={toggleForgotPassword}>
-                  Forgot password?
-                </button>
-              </p>
-            </div>
+              <div className="auth-divider"><span>or continue with</span></div>
+              <button type="button" className="google-auth-button" onClick={continueWithGoogle} disabled={busy}>
+                <FcGoogle size={19} /> Sign in with Google
+              </button>
+            </>
           )}
           {forgotPasswordMode && (
             <p className="login-switch">
@@ -787,11 +829,12 @@ function Signup() {
   const [, setLocation] = useLocation();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [verificationEmail, setVerificationEmail] = useState('');
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const email = String(data.get('email'));
+    const email = String(data.get('email')).trim();
     const password = String(data.get('password'));
     const confirmPassword = String(data.get('confirmPassword'));
 
@@ -808,11 +851,29 @@ function Signup() {
     setBusy(true);
     setError('');
     try {
-      if (firebaseAuthConfigured) await signUp(email, password);
-      else localStorage.setItem('sfd-auth', 'signedIn');
+      if (!firebaseAuthConfigured) throw new Error('Authentication is not configured. Please contact your administrator.');
+      await signUp(email, password);
+      setVerificationEmail(email);
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message.startsWith('Authentication is not configured')
+        ? cause.message
+        : 'We could not create your account. Check your details or Firebase permissions.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const continueWithGoogle = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      if (!firebaseAuthConfigured) throw new Error('Authentication is not configured. Please contact your administrator.');
+      await signInWithGoogle();
       setLocation('/');
-    } catch {
-      setError('We could not create your account. Check your details or Firebase permissions.');
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message.startsWith('Authentication is not configured')
+        ? cause.message
+        : googleSignInError(cause));
     } finally {
       setBusy(false);
     }
@@ -832,6 +893,11 @@ function Signup() {
           <p className="eyebrow">Swine Farm Control</p>
           <h1>SIGN UP.</h1>
           <p className="lede">Create your farm control room account.</p>
+          {verificationEmail && (
+            <div className="alert alert-success" role="status">
+              Verify your email to finish creating your account. We sent a link to <strong>{verificationEmail}</strong>. Check your Spam folder if it is missing.
+            </div>
+          )}
           {error && <div className="alert">{error}</div>}
           <div className="field">
             <label htmlFor="signup-email">Email address</label>
@@ -848,6 +914,10 @@ function Signup() {
           <button className="button button-primary" style={{ width: '100%', marginTop: 22 }} disabled={busy}>
             <ShieldCheck /> {busy ? 'Creating account…' : 'Create account'}
           </button>
+          <div className="auth-divider"><span>or continue with</span></div>
+          <button type="button" className="google-auth-button" onClick={continueWithGoogle} disabled={busy}>
+            <FcGoogle size={19} /> Continue with Google
+          </button>
           <p className="login-switch">
             Already have an account? <Link href="/login">Sign in</Link>
           </p>
@@ -857,7 +927,7 @@ function Signup() {
   );
 }
 function NotFound() { return <div className="page"><div className="empty"><CircleHelp /><h3>Page not found</h3><Link href="/" className="button button-primary">Back to control room</Link></div></div>; }
-function Protected({ children }: { children: ReactNode }) { const [location, setLocation] = useLocation(); const [user, setUser] = useState<User | null>(firebaseAuthConfigured ? null : localStorage.getItem('sfd-auth') ? { local: true } as any : null); const [ready, setReady] = useState(!firebaseAuthConfigured); useEffect(() => firebaseAuthConfigured ? subscribeToAuth(next => { setUser(next); setReady(true); }) : undefined, []); useEffect(() => { if (ready && !user && location !== '/login' && location !== '/signup') setLocation('/login'); }, [ready, user, location, setLocation]); if (!ready || !user) return null; return <Shell>{children}</Shell>; }
+function Protected({ children }: { children: ReactNode }) { const [location, setLocation] = useLocation(); const [user, setUser] = useState<User | null>(null); const [ready, setReady] = useState(!firebaseAuthConfigured); useEffect(() => firebaseAuthConfigured ? subscribeToAuth(next => { setUser(next?.emailVerified ? next : null); setReady(true); }) : undefined, []); useEffect(() => { if (ready && !user && location !== '/login' && location !== '/signup') setLocation('/login'); }, [ready, user, location, setLocation]); if (!ready || !user) return null; return <Shell>{children}</Shell>; }
 function Router() { return <Switch><Route path="/login" component={Login} /><Route path="/signup" component={Signup} /><Route path="/"><Protected><Overview /></Protected></Route><Route path="/feeding"><Protected><FeedingSchedulesPage /></Protected></Route><Route path="/rinse"><Protected><RinseSchedulesPage /></Protected></Route><Route path="/manual"><Protected><Manual /></Protected></Route><Route path="/monitoring"><Protected><Monitoring /></Protected></Route><Route path="/logs"><Protected><Logs /></Protected></Route><Route path="/notifications"><Protected><Notifications /></Protected></Route><Route path="/settings"><Protected><SettingsPage /></Protected></Route><Route component={NotFound} /></Switch>; }
 function RoutedErrorBoundary({ children }: { children: ReactNode }) { const [location] = useLocation(); return <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>; }
 const queryClient = new QueryClient();
