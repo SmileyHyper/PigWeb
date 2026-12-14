@@ -3,6 +3,7 @@ import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
   createUserWithEmailAndPassword,
@@ -83,6 +84,11 @@ export function signIn(email: string, password: string) {
 export function signUp(email: string, password: string) {
   if (!auth) throw new Error('Firebase Authentication is not configured.');
   return createUserWithEmailAndPassword(auth, email, password);
+}
+
+export async function resetPassword(email: string) {
+  if (!auth) throw new Error('Firebase Authentication is not configured.');
+  await sendPasswordResetEmail(auth, email);
 }
 
 export function signOutUser() {

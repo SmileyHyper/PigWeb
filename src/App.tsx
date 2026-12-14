@@ -6,14 +6,14 @@ import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import {
   Activity, AlertTriangle, Bell, CalendarClock, Check, ChevronRight, CircleCheckBig,
-  CircleHelp, Clock3, Droplets, FileText, Gauge, Home, LogOut, Menu, Moon, Pencil, Plus,
+  CircleHelp, Clock3, Droplets, Eye, EyeOff, FileText, Gauge, Home, LogOut, Menu, Moon, Pencil, Plus,
   Power, Radio, RefreshCw, Search, Settings, ShieldCheck, Sprout, Sun, SunMedium, Trash2,
   Utensils, Waves, Wifi, X,
 } from 'lucide-react';
 import { Link, Route, Router as WouterRouter, Switch, useLocation } from 'wouter';
 import {
   addWithServerTimestamp, firebaseAuth, firebaseAuthConfigured, firebaseConfigured, initializeDatabase, removeAtPath, signIn,
-  signUp, readCollection, setAtPath, signOutUser, subscribeToAuth, subscribeToCollection,
+  signUp, readCollection, resetPassword, setAtPath, signOutUser, subscribeToAuth, subscribeToCollection,
   subscribeToConnection, subscribeToPath, updateAtPath,
 } from '@/lib/firebase';
 import {
@@ -639,11 +639,16 @@ function Login() {
   const [, setLocation] = useLocation();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [forgotPasswordMode, setForgotPasswordMode] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [sentNotice, setSentNotice] = useState(false);
+  const [sentToEmail, setSentToEmail] = useState('');
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const email = String(data.get('email'));
+    const email = forgotEmail.trim() || String(data.get('email'));
     const password = String(data.get('password'));
     setBusy(true);
     setError('');
@@ -658,6 +663,39 @@ function Login() {
     }
   };
 
+  const handleForgotPassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!forgotEmail.trim()) {
+      setError('Please enter your email address.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setSentNotice(false);
+    try {
+      if (firebaseAuthConfigured && firebaseAuth) {
+        await resetPassword(forgotEmail);
+      } else {
+        // Demo mode: pretend the reset email was sent.
+        await new Promise(resolve => setTimeout(resolve, 600));
+      }
+      setSentNotice(true);
+      setSentToEmail(forgotEmail);
+      setForgotPasswordMode(false);
+      setForgotEmail('');
+    } catch {
+      setError('Could not send reset email. Check the email address or Firebase permissions.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleForgotPassword = () => {
+    setForgotPasswordMode(!forgotPasswordMode);
+    setError('');
+    setSentNotice(false);
+  };
+
   return (
     <div className="login-page">
       <div className="login-visual">
@@ -668,25 +706,78 @@ function Login() {
         <div className="login-note">Swine Farm Control keeps the small, important signals close.</div>
       </div>
       <div className="login-form-wrap">
-        <form className="login-form" onSubmit={submit}>
+        <form className="login-form" onSubmit={forgotPasswordMode ? handleForgotPassword : submit}>
           <p className="eyebrow">Swine Farm Control</p>
-          <h1>LOGIN.</h1>
-          <p className="lede">Sign in to your farm control room.</p>
+          <h1>{forgotPasswordMode ? 'RESET PASSWORD' : 'LOGIN.'}</h1>
+          <p className="lede">
+            {forgotPasswordMode
+              ? 'Enter your email to receive a password reset link.'
+              : 'Sign in to your farm control room.'}
+          </p>
+          {sentNotice && (
+            <div className="alert alert-success" role="status">
+              Password reset email sent to <strong>{sentToEmail}</strong>. Check your inbox (and spam folder) for the reset link.
+            </div>
+          )}
           {error && <div className="alert">{error}</div>}
           <div className="field">
             <label htmlFor="login-email">Email address</label>
-            <input id="login-email" name="email" type="email" autoComplete="email" required />
+            <input
+              id="login-email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+              value={forgotEmail}
+              onChange={(e) => setForgotEmail(e.target.value)}
+              placeholder={forgotPasswordMode ? 'Enter your registered email' : undefined}
+            />
           </div>
-          <div className="field">
-            <label htmlFor="login-password">Password</label>
-            <input id="login-password" name="password" type="password" autoComplete="current-password" minLength={6} required />
-          </div>
+          {!forgotPasswordMode && (
+            <div className="field password-field">
+              <label htmlFor="login-password">Password</label>
+              <div className="password-input-wrapper">
+                <input
+                  id="login-password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  minLength={6}
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-toggle"
+                  onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+            </div>
+          )}
           <button className="button button-primary" style={{ width: '100%', marginTop: 22 }} disabled={busy}>
-            <ShieldCheck /> {busy ? 'Checking credentials…' : 'Sign in securely'}
+            {forgotPasswordMode
+              ? (busy ? 'Sending reset link…' : 'Send reset link')
+              : (busy ? 'Checking credentials…' : 'Sign in securely')}
           </button>
-          <p className="login-switch">
-            Don't have an account? <Link href="/signup">Sign up</Link>
-          </p>
+          {!forgotPasswordMode && (
+            <div className="login-links">
+              <p className="login-switch">
+                Don't have an account? <Link href="/signup">Sign up</Link>
+              </p>
+              <p className="login-forgot-wrap">
+                <button type="button" className="login-forgot" onClick={toggleForgotPassword}>
+                  Forgot password?
+                </button>
+              </p>
+            </div>
+          )}
+          {forgotPasswordMode && (
+            <p className="login-switch">
+              Remember your password? <Link onClick={toggleForgotPassword}>Back to login</Link>
+            </p>
+          )}
         </form>
       </div>
     </div>
