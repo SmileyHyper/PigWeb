@@ -1,0 +1,28 @@
+{
+  "background_color": "#ffffff",
+  "description": "Swine Farm Dashboard — IoT-Based Automated Feeding and Rinse System",
+  "dir": "ltr",
+  "display": "standalone",
+  "name": "Swine Farm Control",
+  "orientation": "any",
+  "scope": "/",
+  "short_name": "Swine Farm Dashboard",
+  "start_url": "/",
+  "theme_color": "#ffffff",
+  "icons": [
+    {
+      "src": "https://pig-web-one.vercel.app/pig-farm-icon.png",
+      "type": "image/png",
+      "sizes": "500x500",
+      "isSquare": true,
+      "isPng": true,
+      "isWebp": false,
+      "isJpg": false,
+      "width": 500,
+      "is512x512": false,
+      "is256x256": false,
+      "is192x192": false
+    }
+  ],
+  "id": "swi"
+}
