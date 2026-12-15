@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import type { User } from '@/lib/firebase';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary } from '@/components/error-boundary';
@@ -145,7 +145,7 @@ function googleSignInError(cause: unknown) {
     return 'Your browser blocked the Google sign-in popup. Allow popups for this site and try again.';
   }
   if (code === 'auth/popup-closed-by-user') {
-    return 'The Google sign-in window closed before authentication finished. If it closes immediately, check Firebase Google provider and authorized-domain settings.';
+    return '';
   }
   if (code) return `Google sign-in failed (${code}). Check Firebase Authentication settings and try again.`;
   return 'Google sign-in failed. Please try again or use your verified email address.';
@@ -655,6 +655,212 @@ function SettingsPage() {
   return <div className="page"><PageHeading eyebrow="Farm configuration" title="Settings" subtitle="Configure farm profile and operating thresholds." action={<button className="button button-secondary" onClick={setup} disabled={busy}><DatabaseIcon /> Initialize farm settings</button>} /><div className="panel settings-content"><div className="settings-section"><h2>Farm profile</h2><p>Farm contact and locale information.</p><div className="form-grid">{[['farmerName', 'Farmer name'], ['farmerPhone', 'Farmer phone'], ['timezone', 'Timezone']].map(([key, label]) => <div className="field" key={key}><label htmlFor={key}>{label}</label><input id={key} type={key === 'farmerPhone' ? 'tel' : 'text'} placeholder={key === 'farmerPhone' ? '+639171234567' : ''} value={String(form[key as keyof Settings])} onChange={e => change(key as keyof Settings, e.target.value)} disabled={busy} />{key === 'farmerPhone' && <small>Farm contact number.</small>}</div>)}</div></div><div className="settings-section"><h2>Controller limits</h2><div className="form-grid">{[['lowFeedThreshold', 'Low feed threshold (%)'], ['containerHeightCm', 'Container height (cm)'], ['emptyDistanceCm', 'Empty distance (cm)'], ['fullDistanceCm', 'Full distance (cm)'], ['feederMaxRuntimeSec', 'Feeder max runtime (sec)'], ['pumpMaxRuntimeSec', 'Pump max runtime (sec)']].map(([key, label]) => <div className="field" key={key}><label htmlFor={key}>{label}</label><input id={key} type="number" value={Number(form[key as keyof Settings])} onChange={e => change(key as keyof Settings, e.target.value)} disabled={busy} /></div>)}</div><div className="switch-line"><div><strong>System enabled</strong><small>Allow the controller to operate scheduled routines.</small></div><button className={`toggle ${form.systemEnabled ? 'on' : ''}`} onClick={() => change('systemEnabled', !form.systemEnabled)} aria-label="Toggle system enabled" disabled={busy} /></div></div><div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}><button className="button button-primary" onClick={save} disabled={busy}><Check /> {busy ? 'Saving…' : 'Save changes'}</button></div></div>{toast && <Toast message={toast} onClose={() => setToast('')} />}</div>;
 }
 function DatabaseIcon() { return <FileText size={16} />; }
+function LoginPig({ skin, shade, spot = false }: { skin: string; shade: string; spot?: boolean }) {
+  return (
+    <svg className="login-pig-art" viewBox="0 0 138 92" aria-hidden="true">
+      <ellipse cx="68" cy="87" rx="44" ry="4" fill="rgba(20,54,37,.18)" />
+      <g className="login-pig-leg login-pig-leg-a"><rect x="30" y="58" width="11" height="26" rx="5" fill={shade}/><rect x="30" y="79" width="11" height="6" rx="3" fill="#6a4a3c"/></g>
+      <g className="login-pig-leg login-pig-leg-b"><rect x="92" y="58" width="11" height="26" rx="5" fill={shade}/><rect x="92" y="79" width="11" height="6" rx="3" fill="#6a4a3c"/></g>
+      <g className="login-pig-body">
+        <path className="login-pig-tail" d="M25 44 C9 44 7 29 17 29 C25 29 22 38 14 36" fill="none" stroke={shade} strokeWidth="4.5" strokeLinecap="round"/>
+        <ellipse cx="66" cy="46" rx="42" ry="27" fill={skin}/>
+        {spot && <><ellipse cx="50" cy="35" rx="16" ry="10" fill="#5a3f47" opacity=".45"/><ellipse cx="82" cy="56" rx="9" ry="6" fill="#5a3f47" opacity=".35"/></>}
+        <g className="login-pig-head">
+          <path d="M97 31 L102 11 L114 28Z" fill={shade}/>
+          <circle cx="108" cy="47" r="18" fill={skin}/>
+          <rect x="118" y="43" width="18" height="15" rx="7.5" fill="#ed99ab"/>
+          <circle cx="129" cy="48.5" r="1.7" fill="#9f4d63"/><circle cx="129" cy="54" r="1.7" fill="#9f4d63"/>
+          <circle cx="109" cy="40" r="3.1" fill="#2b2220"/><circle cx="110.2" cy="39" r="1" fill="#fff"/>
+        </g>
+      </g>
+      <g className="login-pig-leg login-pig-leg-c"><rect x="44" y="58" width="11" height="26" rx="5" fill={skin}/><rect x="44" y="79" width="11" height="6" rx="3" fill="#6a4a3c"/></g>
+      <g className="login-pig-leg login-pig-leg-d"><rect x="80" y="58" width="11" height="26" rx="5" fill={skin}/><rect x="80" y="79" width="11" height="6" rx="3" fill="#6a4a3c"/></g>
+    </svg>
+  );
+}
+
+function LoginFarmScene() {
+  const [timeOfDay, setTimeOfDay] = useState<'day' | 'golden' | 'night'>('day');
+  const pigLayerRef = useRef<HTMLDivElement>(null);
+  const flowers = [
+    [8, 24, '#ffd84d'], [16, 18, '#ff9fb5'], [24, 26, '#c9a7ff'], [36, 14, '#ffffff'],
+    [47, 23, '#ffb347'], [58, 17, '#ffd84d'], [69, 27, '#ff9fb5'], [78, 20, '#c9a7ff'],
+    [86, 29, '#ffffff'], [92, 16, '#ffb347'], [12, 8, '#c9a7ff'], [31, 7, '#ffd84d'],
+    [53, 9, '#ff9fb5'], [72, 7, '#ffffff'], [89, 9, '#ffb347'],
+  ];
+  const stars = Array.from({ length: 45 }, (_, index) => ({
+    left: `${(index * 37 + 11) % 96}%`,
+    top: `${(index * 23 + 7) % 48}%`,
+    delay: `${(index % 7) * 0.42}s`,
+  }));
+
+  useEffect(() => {
+    const layer = pigLayerRef.current;
+    if (!layer) return;
+    const timer = window.setInterval(() => {
+      const pigs = Array.from(layer.querySelectorAll<HTMLElement>('.login-pig-runner, .login-pig-walker'));
+      const dodgeOffsets = new Map<HTMLElement, number>();
+      pigs.forEach((pig) => dodgeOffsets.set(pig, 0));
+
+      for (let first = 0; first < pigs.length; first += 1) {
+        const firstPig = pigs[first];
+        const firstRect = firstPig.getBoundingClientRect();
+        const firstCenterX = firstRect.left + firstRect.width / 2;
+        const firstCenterY = firstRect.top + firstRect.height / 2;
+
+        for (let second = first + 1; second < pigs.length; second += 1) {
+          const secondPig = pigs[second];
+          const secondRect = secondPig.getBoundingClientRect();
+          const secondCenterX = secondRect.left + secondRect.width / 2;
+          const secondCenterY = secondRect.top + secondRect.height / 2;
+          const horizontalGap = Math.abs(firstCenterX - secondCenterX) - (firstRect.width + secondRect.width) / 2;
+          const verticalGap = Math.abs(firstCenterY - secondCenterY);
+
+          if (horizontalGap > 24 || verticalGap > Math.min(firstRect.height, secondRect.height) * 0.42) continue;
+
+          const firstDirection = firstPig.dataset.direction;
+          const secondDirection = secondPig.dataset.direction;
+          const firstOffset = firstDirection === 'rtl' ? 22 : -22;
+          const secondOffset = secondDirection === 'rtl' ? 22 : -22;
+          if (dodgeOffsets.get(firstPig) === 0) dodgeOffsets.set(firstPig, firstOffset);
+          if (dodgeOffsets.get(secondPig) === 0) dodgeOffsets.set(secondPig, secondOffset === firstOffset ? -secondOffset : secondOffset);
+        }
+      }
+
+      for (const pig of pigs) {
+        const art = pig.querySelector<SVGElement>('.login-pig-art');
+        const offset = dodgeOffsets.get(pig) ?? 0;
+        const value = `${offset}px`;
+        if (art && art.style.getPropertyValue('--dodge-y') !== value) {
+          art.style.setProperty('--dodge-y', value);
+        }
+      }
+    }, 90);
+
+    return () => window.clearInterval(timer);
+  }, []);
+
+  return (
+    <div className={`login-farm-scene login-farm-${timeOfDay}`} data-theme={timeOfDay} aria-label="Animated swine farm">
+      <div className="login-farm-stars" aria-hidden="true">
+        {stars.map((star, index) => <i key={index} style={{ left: star.left, top: star.top, animationDelay: star.delay }} />)}
+      </div>
+      <div className="login-farm-sun" />
+      <div className="login-farm-cloud login-farm-cloud-one" />
+      <div className="login-farm-cloud login-farm-cloud-two" />
+      <div className="login-farm-birds" aria-hidden="true">
+        {[0, 1, 2].map((bird) => (
+          <span key={bird} className={`login-farm-bird login-farm-bird-${bird + 1}`}>
+            <svg viewBox="0 0 26 12"><path d="M1 8 Q7 -2 13 8 Q19 -2 25 8"/></svg>
+          </span>
+        ))}
+      </div>
+
+      <svg className="login-farm-back-hills" viewBox="0 0 1000 500" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 240 C180 180 320 220 470 250 S760 220 1000 205 L1000 500 L0 500Z" className="login-farm-hill-back"/>
+      </svg>
+
+      <svg className="login-farm-barn" viewBox="0 0 170 140" aria-hidden="true">
+        <rect x="132" y="42" width="26" height="88" rx="4" fill="#d9d6cf"/>
+        <ellipse cx="145" cy="42" rx="13" ry="7" fill="#b9b6ae"/>
+        <rect className="login-farm-barn-wall" x="18" y="54" width="104" height="76"/>
+        <polygon className="login-farm-barn-roof" points="8,60 32,22 108,22 132,60"/>
+        <polygon className="login-farm-barn-trim" points="8,60 32,22 108,22 132,60"/>
+        <rect className="login-farm-barn-trim" x="60" y="32" width="20" height="16" rx="2"/>
+        <rect className="login-farm-barn-door" x="48" y="80" width="44" height="50" rx="2"/>
+        <path d="M48 80 L92 130 M92 80 L48 130" fill="none" stroke="#fff6ea" strokeWidth="3"/>
+      </svg>
+
+      <svg className="login-farm-tree" viewBox="0 0 260 240" aria-hidden="true">
+        <path d="M116 240 C120 190 122 160 118 120 L144 120 C140 160 142 195 148 240Z" fill="#7a5436"/>
+        <path d="M130 150 C150 132 168 128 184 112" stroke="#7a5436" strokeWidth="9" fill="none" strokeLinecap="round"/>
+        <path d="M128 160 C110 140 96 134 84 120" stroke="#7a5436" strokeWidth="8" fill="none" strokeLinecap="round"/>
+        <g className="login-farm-canopy">
+          <circle cx="130" cy="82" r="62" className="login-farm-leaf"/>
+          <circle cx="76" cy="116" r="46" className="login-farm-leaf"/>
+          <circle cx="186" cy="114" r="48" className="login-farm-leaf"/>
+          <circle cx="130" cy="128" r="42" className="login-farm-leaf"/>
+        </g>
+      </svg>
+
+      <svg className="login-farm-front-hills" viewBox="0 0 1000 500" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 340 C220 300 390 350 560 330 S820 300 1000 315 L1000 500 L0 500Z" className="login-farm-field"/>
+        <path d="M0 430 C300 390 690 455 1000 410 L1000 500 L0 500Z" className="login-farm-field-dark"/>
+      </svg>
+
+      <div className="login-farm-fence" aria-hidden="true">
+        <i/><i/><i/><i/><i/><i/>
+      </div>
+
+      <div className="login-farm-flowers" aria-hidden="true">
+        {flowers.map(([left, bottom, color], index) => (
+          <i key={index} style={{ left: `${left}%`, bottom: `${bottom}%`, '--flower-color': color } as CSSProperties}>
+            <svg viewBox="0 0 12 20">
+              <line x1="6" y1="20" x2="6" y2="8"/>
+              <g fill={String(color)}>
+                <circle cx="6" cy="2.5" r="2.4"/><circle cx="3.2" cy="5" r="2.4"/>
+                <circle cx="8.8" cy="5" r="2.4"/><circle cx="6" cy="7.5" r="2.4"/>
+              </g>
+              <circle cx="6" cy="5" r="1.7" fill="#f2a900"/>
+            </svg>
+          </i>
+        ))}
+      </div>
+
+      <div className="login-farm-grass" aria-hidden="true">
+        {Array.from({ length: 60 }, (_, index) => (
+          <i
+            key={index}
+            style={{
+              left: `${(index * 47 + 3) % 100}%`,
+              bottom: `${(index * 29 + 4) % 94}%`,
+              animationDelay: `${-(index % 9) * 0.37}s`,
+            }}
+          >
+            <svg viewBox="0 0 20 18"><path d="M10 18 Q9 9 4 2 M10 18 Q10 8 10 0 M10 18 Q12 9 17 3"/></svg>
+          </i>
+        ))}
+      </div>
+
+      <div className="login-farm-butterflies" aria-hidden="true">
+        {[0, 1, 2, 3].map((index) => (
+          <span key={index} className={`login-farm-butterfly login-farm-butterfly-${index + 1}`}>
+            <svg viewBox="0 0 18 18">
+              <g className="login-farm-butterfly-wings">
+                <path d="M9 9 Q1 1 2 8 Q3 13 9 9Z M9 9 Q17 1 16 8 Q15 13 9 9Z" />
+                <path d="M9 9 Q3 16 6 15 Q9 14 9 9Z M9 9 Q15 16 12 15 Q9 14 9 9Z" />
+              </g>
+              <rect x="8.4" y="5" width="1.2" height="9" rx=".6" />
+            </svg>
+          </span>
+        ))}
+      </div>
+
+      <div className="login-farm-pigs" ref={pigLayerRef}>
+        <span data-direction="ltr" className="login-pig-runner login-pig-runner-1"><LoginPig skin="#f8b9c6" shade="#ea93a7"/></span>
+        <span data-direction="ltr" className="login-pig-runner login-pig-runner-2"><LoginPig skin="#f4a9b8" shade="#e07f97" spot/></span>
+        <span data-direction="rtl" className="login-pig-runner login-pig-runner-3"><LoginPig skin="#fbc9d2" shade="#ee9db0" spot/></span>
+        <span data-direction="ltr" className="login-pig-runner login-pig-runner-4"><LoginPig skin="#f1a6a3" shade="#dd7f86"/></span>
+        <span data-direction="rtl" className="login-pig-runner login-pig-runner-5"><LoginPig skin="#f6b0b8" shade="#e68a9a" spot/></span>
+        <span data-direction="ltr" className="login-pig-runner login-pig-runner-6"><LoginPig skin="#f8b9c6" shade="#ea93a7"/></span>
+        <span data-direction="rtl" className="login-pig-runner login-pig-runner-7"><LoginPig skin="#fbc9d2" shade="#ee9db0" spot/></span>
+        <span data-direction="ltr" className="login-pig-runner login-pig-runner-8"><LoginPig skin="#f4a9b8" shade="#e07f97"/></span>
+        <span data-direction="rtl" className="login-pig-runner login-pig-runner-9"><LoginPig skin="#f6b0b8" shade="#e68a9a" spot/></span>
+        <span data-direction="ltr" className="login-pig-runner login-pig-runner-10"><LoginPig skin="#f1a6a3" shade="#dd7f86"/></span>
+        <span className="login-pig-walker login-pig-walker-1"><LoginPig skin="#ed9da7" shade="#ce707f"/></span>
+        <span className="login-pig-walker login-pig-walker-2"><LoginPig skin="#f4a9b8" shade="#e07f97" spot/></span>
+        <span className="login-pig-walker login-pig-walker-3"><LoginPig skin="#f8b9c6" shade="#ea93a7"/></span>
+        <span className="login-pig-walker login-pig-walker-4"><LoginPig skin="#fbc9d2" shade="#ee9db0" spot/></span>
+      </div>
+
+      <div className="login-farm-time" role="group" aria-label="Time of day">
+        <button type="button" className={timeOfDay === 'day' ? 'active' : ''} onClick={() => setTimeOfDay('day')} aria-label="Morning" aria-pressed={timeOfDay === 'day'}>☀️</button>
+        <button type="button" className={timeOfDay === 'golden' ? 'active' : ''} onClick={() => setTimeOfDay('golden')} aria-label="Afternoon" aria-pressed={timeOfDay === 'golden'}>🌇</button>
+        <button type="button" className={timeOfDay === 'night' ? 'active' : ''} onClick={() => setTimeOfDay('night')} aria-label="Night" aria-pressed={timeOfDay === 'night'}>🌙</button>
+      </div>
+    </div>
+  );
+}
 function Login() {
   const [, setLocation] = useLocation();
   const [error, setError] = useState('');
@@ -738,8 +944,9 @@ function Login() {
     <div className="login-page">
       <div className="login-visual">
         <Brand />
+        <LoginFarmScene />
         <div className="login-quote text-left text-[40px] leading-snug">
-          IoT-Based Precision Feeding and Timer Controlled Rinse System
+          IoT-Based Precision Feeding and<br className="login-quote-break" /> Timer Controlled <b>Rinse System</b>
         </div>
         <div className="login-note">Swine Farm Control keeps the small, important signals close.</div>
       </div>
@@ -883,8 +1090,9 @@ function Signup() {
     <div className="login-page">
       <div className="login-visual">
         <Brand />
+        <LoginFarmScene />
         <div className="login-quote text-left text-[40px] leading-snug">
-          IoT-Based Precision Feeding and Timer Controlled Rinse System
+          IoT-Based Precision Feeding and<br className="login-quote-break" /> Timer Controlled <b>Rinse System</b>
         </div>
         <div className="login-note">Swine Farm Control keeps the small, important signals close.</div>
       </div>
